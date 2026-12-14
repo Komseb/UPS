@@ -85,10 +85,12 @@ private:
     void sendMessage(const Message& msg, const Player* player);
     void sendAck(int msg_id, const struct sockaddr_in& addr);
     void sendError(int msg_id, const std::string& error_text, const struct sockaddr_in& addr);
+    void sendDisconnect(const std::string& reason, const struct sockaddr_in& addr);
     void sendGameSync(const Player* player);
     void sendOpponentStatus(const Player* target, const std::string& status,
                             const std::string& player_nick, const std::string& turn_nick = "");
 
+    bool recordClientError(Player* player, int msg_id, const std::string& error_text);
     void checkHeartbeats();
     void restorePlayer(Player* player, bool send_sync);
 

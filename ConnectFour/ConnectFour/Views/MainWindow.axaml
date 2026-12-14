@@ -8,8 +8,11 @@
         WindowStartupLocation="CenterScreen">
 
     <Grid RowDefinitions="Auto, *">
-        <Border Grid.Row="0" IsVisible="{Binding HasStatusBanner}" Background="#D97706" Padding="12,8">
-            <TextBlock Text="{Binding StatusBanner}" Foreground="#FFFFFF" FontWeight="SemiBold" TextWrapping="Wrap" HorizontalAlignment="Center"/>
+        <Border Grid.Row="0" IsVisible="{Binding HasStatusBanner}" Background="{Binding StatusBannerBackground}" Padding="12,8">
+            <Grid ColumnDefinitions="*, Auto">
+                <TextBlock Grid.Column="0" Text="{Binding StatusBanner}" Foreground="#FFFFFF" FontWeight="SemiBold" TextWrapping="Wrap" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <Button Grid.Column="1" Content="✕" Command="{Binding DismissStatusBanner}" Background="Transparent" Foreground="#FFFFFF" Padding="8,2" Margin="8,0,0,0" VerticalAlignment="Center"/>
+            </Grid>
         </Border>
         <!-- Zobrazení aktuálního ViewModelu pomocí ContentControl -->
         <ContentControl Grid.Row="1" Content="{Binding CurrentView}" />

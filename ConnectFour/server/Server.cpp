@@ -17,6 +17,38 @@ namespace {
         (void)sig;
         g_running = 0;
     }
+
+    std::string sanitizeProtocolValue(const std::string& input) {
+        std::string out;
+        out.reserve(input.size());
+        for (unsigned char c : input) {
+            if (c == '|') {
+                out.push_back('/');
+            } else if (c >= 32 && c != 127) {
+                out.push_back(static_cast<char>(c));
+            }
+        }
+        return out;
+    }
+
+    std::string sanitizeForLog(const std::string& raw) {
+        const size_t max_len = 80;
+        std::string out;
+        size_t len = raw.size() < max_len ? raw.size() : max_len;
+        out.reserve(len + 3);
+        for (size_t i = 0; i < len; ++i) {
+            unsigned char c = static_cast<unsigned char>(raw[i]);
+            if (c >= 32 && c < 127) {
+                out.push_back(static_cast<char>(c));
+            } else {
+                out.push_back('.');
+            }
+        }
+        if (raw.size() > max_len) {
+            out += "...";
+        }
+        return out;
+    }
 }
 
 Server::Server(const std::string& ip, int port, int max_rooms, int max_players, int worker_threads)
@@ -207,16 +239,13 @@ void Server::handleIncomingData(const std::string& raw, const struct sockaddr_in
     std::string error_reason;
     if (!Message::parse(raw, msg, error_reason)) {
         std::lock_guard<std::mutex> lock(state_mutex_);
-        std::cerr << "[WORKER #" << worker_id << "][WARN " << endpoint << "] Malformed message: " << error_reason 
-                  << " | Raw: " << raw;
+        std::cerr << "[WORKER #" << worker_id << "][WARN " << endpoint << "] Malformed message: " << error_reason
+                  << " | Raw: " << sanitizeForLog(raw) << "\n";
 
         Player* p = findPlayer(client_addr);
         if (p != nullptr) {
-            p->incrementErrorCount();
-            if (p->getErrorCount() >= MAX_CLIENT_ERRORS) {
-                disconnectPlayer(p, "Exceeded maximum allowed protocol errors");
-                return;
-            }
+            recordClientError(p, -1, "Malformed message: " + error_reason);
+            return;
         }
 
         sendError(-1, "Malformed message: " + error_reason, client_addr);
@@ -266,25 +295,34 @@ void Server::processMessage(const Message& msg, const struct sockaddr_in& client
         sendAck(msg.message_id, client_addr);
         disconnectPlayer(player, "Client requested disconnect");
     } else {
-        player->incrementErrorCount();
-        sendError(msg.message_id, "Unknown command: " + msg.command, client_addr);
+        recordClientError(player, msg.message_id, "Unknown command: " + msg.command);
+        return;
     }
 }
 
 void Server::handleConnect(const Message& msg, const struct sockaddr_in& client_addr) {
+    Player* existing = findPlayer(client_addr);
+
     if (!msg.has("USER")) {
-        sendError(msg.message_id, "Missing USER parameter", client_addr);
+        if (existing != nullptr) {
+            recordClientError(existing, msg.message_id, "Missing USER parameter");
+        } else {
+            sendError(msg.message_id, "Missing USER parameter", client_addr);
+        }
         return;
     }
 
     std::string nickname = msg.get("USER");
     if (nickname.empty()) {
-        sendError(msg.message_id, "Nickname cannot be empty", client_addr);
+        if (existing != nullptr) {
+            recordClientError(existing, msg.message_id, "Nickname cannot be empty");
+        } else {
+            sendError(msg.message_id, "Nickname cannot be empty", client_addr);
+        }
         return;
     }
 
     std::string endpoint = Player::endpointToString(client_addr);
-    Player* existing = findPlayer(client_addr);
 
     if (existing != nullptr) {
         if (existing->getNickname() == nickname) {
@@ -299,7 +337,7 @@ void Server::handleConnect(const Message& msg, const struct sockaddr_in& client_
             if (existing->getRoomId() != -1) sendGameSync(existing);
             return;
         } else {
-            sendError(msg.message_id, "Endpoint already registered with different nickname", client_addr);
+            recordClientError(existing, msg.message_id, "Endpoint already registered with different nickname");
             return;
         }
     }
@@ -359,8 +397,7 @@ void Server::handleGetRooms(const Message& msg, Player* player) {
 
 void Server::handleCreateRoom(const Message& msg, Player* player) {
     if (player->getState() != PlayerState::LOBBY) {
-        player->incrementErrorCount();
-        sendError(msg.message_id, "Cannot create room: not in lobby", player->getAddress());
+        recordClientError(player, msg.message_id, "Cannot create room: not in lobby");
         return;
     }
 
@@ -369,7 +406,12 @@ void Server::handleCreateRoom(const Message& msg, Player* player) {
         return;
     }
 
-    std::string room_name = msg.get("ROOM", "Room " + std::to_string(next_room_id_));
+    std::string room_name = msg.has("ROOM") ? msg.get("ROOM") : ("Room " + std::to_string(next_room_id_));
+    if (room_name.empty() || room_name.find(',') != std::string::npos || room_name.find('|') != std::string::npos) {
+        recordClientError(player, msg.message_id, "Invalid room name");
+        return;
+    }
+
     int room_id = next_room_id_++;
 
     Room* room = new Room(room_id, room_name, player);
@@ -385,18 +427,21 @@ void Server::handleCreateRoom(const Message& msg, Player* player) {
 
 void Server::handleJoinRoom(const Message& msg, Player* player) {
     if (player->getState() != PlayerState::LOBBY) {
-        player->incrementErrorCount();
-        sendError(msg.message_id, "Cannot join room: not in lobby", player->getAddress());
+        recordClientError(player, msg.message_id, "Cannot join room: not in lobby");
         return;
     }
 
     if (!msg.has("ROOMID")) {
-        player->incrementErrorCount();
-        sendError(msg.message_id, "Missing ROOMID parameter", player->getAddress());
+        recordClientError(player, msg.message_id, "Missing ROOMID parameter");
         return;
     }
 
-    int room_id = msg.getInt("ROOMID", -1);
+    int room_id = -1;
+    if (!msg.tryGetInt("ROOMID", room_id) || room_id <= 0) {
+        recordClientError(player, msg.message_id, "Invalid ROOMID parameter");
+        return;
+    }
+
     auto it = rooms_.find(room_id);
     if (it == rooms_.end()) {
         sendError(msg.message_id, "Room #" + std::to_string(room_id) + " not found", player->getAddress());
@@ -488,8 +533,7 @@ void Server::handleLeaveRoom(const Message& msg, Player* player) {
 
 void Server::handleDropToken(const Message& msg, Player* player) {
     if (player->getState() != PlayerState::IN_GAME) {
-        player->incrementErrorCount();
-        sendError(msg.message_id, "Cannot drop token: not in an active game", player->getAddress());
+        recordClientError(player, msg.message_id, "Cannot drop token: not in an active game");
         return;
     }
 
@@ -508,28 +552,29 @@ void Server::handleDropToken(const Message& msg, Player* player) {
     }
 
     if (room->getCurrentPlayer() != player) {
-        player->incrementErrorCount();
-        sendError(msg.message_id, "Not your turn", player->getAddress());
+        recordClientError(player, msg.message_id, "Not your turn");
         return;
     }
 
     if (!msg.has("COLUMN")) {
-        player->incrementErrorCount();
-        sendError(msg.message_id, "Missing COLUMN parameter", player->getAddress());
+        recordClientError(player, msg.message_id, "Missing COLUMN parameter");
         return;
     }
 
-    int col = msg.getInt("COLUMN", -1);
+    int col = -1;
+    if (!msg.tryGetInt("COLUMN", col)) {
+        recordClientError(player, msg.message_id, "Invalid COLUMN parameter");
+        return;
+    }
+
     if (!room->getGame().isValidMove(col)) {
-        player->incrementErrorCount();
-        sendError(msg.message_id, "Invalid column or column is full", player->getAddress());
+        recordClientError(player, msg.message_id, "Invalid column or column is full");
         return;
     }
 
     int row = room->getGame().dropToken(col, player->getSymbol());
     if (row < 0) {
-        player->incrementErrorCount();
-        sendError(msg.message_id, "Engine rejected the move", player->getAddress());
+        recordClientError(player, msg.message_id, "Engine rejected the move");
         return;
     }
 
@@ -640,8 +685,36 @@ void Server::sendAck(int msg_id, const struct sockaddr_in& addr) {
 
 void Server::sendError(int msg_id, const std::string& error_text, const struct sockaddr_in& addr) {
     Message err("ERROR", msg_id);
-    err.set("MSG", error_text);
+    err.set("MSG", sanitizeProtocolValue(error_text));
     sendMessage(err, addr);
+}
+
+void Server::sendDisconnect(const std::string& reason, const struct sockaddr_in& addr) {
+    Message msg("DISCONNECT");
+    msg.set("REASON", sanitizeProtocolValue(reason));
+    sendMessage(msg, addr);
+}
+
+bool Server::recordClientError(Player* player, int msg_id, const std::string& error_text) {
+    if (player == nullptr) {
+        return false;
+    }
+
+    player->incrementErrorCount();
+    int count = player->getErrorCount();
+
+    if (count >= MAX_CLIENT_ERRORS) {
+        std::string kick_reason = "Exceeded maximum allowed protocol errors ("
+            + std::to_string(count) + "/" + std::to_string(MAX_CLIENT_ERRORS)
+            + "). Last error: " + error_text;
+        disconnectPlayer(player, kick_reason);
+        return true;
+    }
+
+    sendError(msg_id,
+              error_text + " (error " + std::to_string(count) + "/" + std::to_string(MAX_CLIENT_ERRORS) + ")",
+              player->getAddress());
+    return false;
 }
 
 void Server::sendGameSync(const Player* player) {
@@ -775,7 +848,7 @@ void Server::disconnectPlayer(Player* player, const std::string& reason, bool is
     }
 
     if (reason != "Client requested disconnect") {
-        sendError(-1, "Disconnected from server: " + reason, player->getAddress());
+        sendDisconnect(reason, player->getAddress());
     }
 
     players_by_nick_.erase(player->getNickname());

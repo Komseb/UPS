@@ -19,6 +19,7 @@ public:
 
     std::string get(const std::string& key, const std::string& default_val = "") const;
     int getInt(const std::string& key, int default_val = 0) const;
+    bool tryGetInt(const std::string& key, int& out_val) const;
     bool has(const std::string& key) const;
 
     std::string serialize() const;

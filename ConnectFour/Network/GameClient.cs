@@ -331,12 +331,18 @@ namespace ConnectFour.Network
                         continue;
                     }
 
-                    if (!TryProcessIncomingMessage(message!, out var validationError))
+                    if (!TryProcessIncomingMessage(message!, out var validationError, out var serverDisconnectReason))
                     {
                         if (await HandleInvalidServerMessageAsync(validationError ?? "Nevalidní obsah zprávy."))
                         {
                             break;
                         }
+                    }
+                    else if (serverDisconnectReason != null)
+                    {
+                        await DisconnectInternalAsync(sendDisconnect: false);
+                        NotifyServerDisconnected($"Server vás odpojil: {serverDisconnectReason}");
+                        break;
                     }
                 }
                 catch (OperationCanceledException) { break; }
@@ -394,9 +400,10 @@ namespace ConnectFour.Network
             }
         }
 
-        private bool TryProcessIncomingMessage(ProtocolMessage message, out string? errorReason)
+        private bool TryProcessIncomingMessage(ProtocolMessage message, out string? errorReason, out string? serverDisconnectReason)
         {
             errorReason = null;
+            serverDisconnectReason = null;
 
             if (_clientState == ClientState.Disconnected)
             {
@@ -410,6 +417,8 @@ namespace ConnectFour.Network
                     return HandleAckMessage(message, out errorReason);
                 case "ERROR":
                     return HandleErrorMessage(message, out errorReason);
+                case "DISCONNECT":
+                    return HandleDisconnectMessage(message, out errorReason, out serverDisconnectReason);
                 case "GAME_START":
                     return HandleGameStartMessage(message, out errorReason);
                 case "BOARD_UPDATE":
@@ -426,6 +435,22 @@ namespace ConnectFour.Network
                     errorReason = $"Neznámý příkaz serveru: '{message.Command}'.";
                     return false;
             }
+        }
+
+        private bool HandleDisconnectMessage(ProtocolMessage message, out string? errorReason, out string? disconnectReason)
+        {
+            errorReason = null;
+            disconnectReason = null;
+
+            var reason = message.GetParam("REASON");
+            if (string.IsNullOrWhiteSpace(reason))
+            {
+                errorReason = "DISCONNECT zpráva neobsahuje parametr REASON.";
+                return false;
+            }
+
+            disconnectReason = reason;
+            return true;
         }
 
         private bool HandleAckMessage(ProtocolMessage message, out string? errorReason)

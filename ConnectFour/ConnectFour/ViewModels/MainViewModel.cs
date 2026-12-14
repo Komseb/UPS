@@ -18,6 +18,7 @@ public partial class MainViewModel : ViewModelBase
 {
     private ViewModelBase _currentView;
     private string _statusBanner = string.Empty;
+    private bool _isErrorBanner;
 
     public ViewModelBase CurrentView
     {
@@ -46,7 +47,29 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
+    public bool IsErrorBanner
+    {
+        get => _isErrorBanner;
+        set
+        {
+            if (_isErrorBanner != value)
+            {
+                _isErrorBanner = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(StatusBannerBackground));
+            }
+        }
+    }
+
+    public string StatusBannerBackground => IsErrorBanner ? "#DC2626" : "#D97706";
+
     public bool HasStatusBanner => !string.IsNullOrEmpty(StatusBanner);
+
+    public void DismissStatusBanner()
+    {
+        StatusBanner = string.Empty;
+        IsErrorBanner = false;
+    }
 
     public IGameClient GameClient { get; }
     public ConnectionViewModel ConnectionVm { get; }
@@ -64,7 +87,11 @@ public partial class MainViewModel : ViewModelBase
         GameClient.ConnectionErrorOccurred += (error) =>
         {
             Console.WriteLine($"Connection error occurred: {error}");
-            Dispatcher.UIThread.Post(() => StatusBanner = error);
+            Dispatcher.UIThread.Post(() =>
+            {
+                IsErrorBanner = true;
+                StatusBanner = error;
+            });
         };
 
         GameClient.ServerReconnecting += (msg) =>
@@ -72,6 +99,7 @@ public partial class MainViewModel : ViewModelBase
             Dispatcher.UIThread.Post(() =>
             {
                 GameVm.SetServerReconnecting(true);
+                IsErrorBanner = false;
                 StatusBanner = msg;
             });
         };
@@ -81,6 +109,7 @@ public partial class MainViewModel : ViewModelBase
             Dispatcher.UIThread.Post(async () =>
             {
                 GameVm.SetServerReconnecting(false);
+                IsErrorBanner = false;
                 StatusBanner = string.Empty;
                 if (CurrentView == LobbyVm)
                 {
@@ -97,6 +126,7 @@ public partial class MainViewModel : ViewModelBase
                 GameVm.ResetBoard();
                 LobbyVm.Rooms.Clear();
                 NavigateTo(ConnectionVm);
+                IsErrorBanner = true;
                 StatusBanner = msg;
             });
         };
