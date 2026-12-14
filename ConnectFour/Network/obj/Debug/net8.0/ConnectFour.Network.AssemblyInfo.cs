@@ -13,7 +13,7 @@ using System.Reflection;
 [assembly: System.Reflection.AssemblyCompanyAttribute("ConnectFour.Network")]
 [assembly: System.Reflection.AssemblyConfigurationAttribute("Debug")]
 [assembly: System.Reflection.AssemblyFileVersionAttribute("1.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+92f6a59c8a77da9257cf3b8282783c34427f7863")]
+[assembly: System.Reflection.AssemblyInformationalVersionAttribute("1.0.0+6eaf8e4a663be6889cbec0149968e8c1dcc74ae0")]
 [assembly: System.Reflection.AssemblyProductAttribute("ConnectFour.Network")]
 [assembly: System.Reflection.AssemblyTitleAttribute("ConnectFour.Network")]
 [assembly: System.Reflection.AssemblyVersionAttribute("1.0.0.0")]

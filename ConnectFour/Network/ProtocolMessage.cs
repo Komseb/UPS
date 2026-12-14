@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
@@ -54,6 +55,32 @@ namespace ConnectFour.Network
             return sb.ToString();
         }
 
+        private static bool IsValidCommandName(string command)
+        {
+            if (string.IsNullOrEmpty(command)) return false;
+            foreach (char c in command)
+            {
+                if (!((c >= 'A' && c <= 'Z') || c == '_'))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool IsValidKeyName(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return false;
+            foreach (char c in key)
+            {
+                if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         public static bool TryParse(string rawMessage, out ProtocolMessage? message, out string? errorReason)
         {
             message = null;
@@ -65,9 +92,23 @@ namespace ConnectFour.Network
                 return false;
             }
 
-            var trimmedMessage = rawMessage.Trim();
-            var parts = trimmedMessage.Split('|', StringSplitOptions.RemoveEmptyEntries);
+            var trimmedMessage = rawMessage.TrimEnd('\r', '\n');
+            if (string.IsNullOrWhiteSpace(trimmedMessage))
+            {
+                errorReason = "Message is empty.";
+                return false;
+            }
 
+            foreach (char c in trimmedMessage)
+            {
+                if (char.IsControl(c) || c == '\uFFFD')
+                {
+                    errorReason = "Message contains invalid control or binary characters.";
+                    return false;
+                }
+            }
+
+            var parts = trimmedMessage.Split('|', StringSplitOptions.None);
             if (parts.Length == 0)
             {
                 errorReason = "No parts to parse.";
@@ -75,9 +116,9 @@ namespace ConnectFour.Network
             }
 
             var command = parts[0].Trim().ToUpperInvariant();
-            if (string.IsNullOrEmpty(command) || command.Contains(":"))
+            if (!IsValidCommandName(command))
             {
-                errorReason = "Command is empty.";
+                errorReason = $"Invalid command name: '{parts[0]}'";
                 return false;
             }
 
@@ -87,8 +128,13 @@ namespace ConnectFour.Network
             for (int i = 1; i < parts.Length; i++)
             {
                 var part = parts[i].Trim();
+                if (string.IsNullOrEmpty(part))
+                {
+                    errorReason = "Empty parameter segment.";
+                    return false;
+                }
+
                 var colonIndex = part.IndexOf(':');
-                
                 if (colonIndex <= 0)
                 {
                     errorReason = $"Invalid parameter format: '{part}'";
@@ -96,11 +142,23 @@ namespace ConnectFour.Network
                 }
 
                 var key = part[..colonIndex].Trim().ToUpperInvariant();
+                if (!IsValidKeyName(key))
+                {
+                    errorReason = $"Invalid parameter key: '{key}'";
+                    return false;
+                }
+
                 var value = colonIndex < part.Length - 1 ? part[(colonIndex + 1)..].Trim() : string.Empty;
 
                 if (key == "MSGID")
                 {
-                    if (int.TryParse(value, out var parsedId))
+                    if (messageId.HasValue)
+                    {
+                        errorReason = "Duplicate MSGID parameter.";
+                        return false;
+                    }
+
+                    if (int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var parsedId))
                     {
                         messageId = parsedId;
                     }
@@ -112,6 +170,11 @@ namespace ConnectFour.Network
                 }
                 else
                 {
+                    if (parameters.ContainsKey(key))
+                    {
+                        errorReason = $"Duplicate parameter key: '{key}'";
+                        return false;
+                    }
                     parameters[key] = value;
                 }
             }
