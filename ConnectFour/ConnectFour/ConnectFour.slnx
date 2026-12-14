@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="../Logging/ConnectFour.Logging.csproj" />
   <Project Path="../Network/ConnectFour.Network.csproj" Id="0e83e4fc-5bc6-4e60-b20e-b6b182aefafd" />
   <Project Path="ConnectFour.csproj" />
 </Solution>

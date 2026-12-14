@@ -26,6 +26,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Logging\ConnectFour.Logging.csproj" />
     <ProjectReference Include="..\Network\ConnectFour.Network.csproj" />
   </ItemGroup>
 
@@ -42,6 +43,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Using Include="ConnectFour.Logging" />
     <Using Include="ConnectFour.Network" />
   </ItemGroup>
 </Project>

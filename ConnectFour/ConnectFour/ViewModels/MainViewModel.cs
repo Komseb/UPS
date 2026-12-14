@@ -14,11 +14,12 @@ public class ViewModelBase : INotifyPropertyChanged
     }
 }
 
-public partial class MainViewModel : ViewModelBase
+public partial class MainViewModel : ViewModelBase, IDisposable
 {
     private ViewModelBase _currentView;
     private string _statusBanner = string.Empty;
     private bool _isErrorBanner;
+    private bool _disposed;
 
     public ViewModelBase CurrentView
     {
@@ -71,14 +72,18 @@ public partial class MainViewModel : ViewModelBase
         IsErrorBanner = false;
     }
 
+    public IClientLogger Logger { get; }
     public IGameClient GameClient { get; }
     public ConnectionViewModel ConnectionVm { get; }
     public LobbyViewModel LobbyVm { get; }
     public GameViewModel GameVm { get; }
 
-    public MainViewModel()
+    public MainViewModel(IClientLogger? logger = null)
     {
-        GameClient = new GameClient();
+        Logger = logger ?? new FileClientLogger();
+        Logger.Info("App", $"ConnectFour client started. Log file: {Logger.LogFilePath}");
+
+        GameClient = new GameClient(Logger);
         ConnectionVm = new ConnectionViewModel(this);
         LobbyVm = new LobbyViewModel(this);
         GameVm = new GameViewModel(this);
@@ -86,7 +91,7 @@ public partial class MainViewModel : ViewModelBase
 
         GameClient.ConnectionErrorOccurred += (error) =>
         {
-            Console.WriteLine($"Connection error occurred: {error}");
+            Logger.Warning("UI", $"Displayed connection error banner: {error}");
             Dispatcher.UIThread.Post(() =>
             {
                 IsErrorBanner = true;
@@ -120,6 +125,7 @@ public partial class MainViewModel : ViewModelBase
 
         GameClient.ServerDisconnected += (msg) =>
         {
+            Logger.Warning("UI", $"Returned to connection view after disconnect: {msg}");
             Dispatcher.UIThread.Post(() =>
             {
                 GameVm.SetServerReconnecting(false);
@@ -147,6 +153,26 @@ public partial class MainViewModel : ViewModelBase
 
     public void NavigateTo(ViewModelBase target)
     {
+        if (CurrentView != target)
+        {
+            Logger.Info("UI", $"Navigation: {CurrentView.GetType().Name} -> {target.GetType().Name}");
+        }
         CurrentView = target;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+        _disposed = true;
+
+        Logger.Info("App", "ConnectFour client shutting down.");
+        if (GameClient is IDisposable disposableClient)
+        {
+            disposableClient.Dispose();
+        }
+        Logger.Dispose();
     }
 }

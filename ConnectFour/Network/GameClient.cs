@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using ConnectFour.Logging;
 
 namespace ConnectFour.Network
 {
@@ -31,11 +32,17 @@ namespace ConnectFour.Network
             InGame
         }
 
+        private readonly IClientLogger _logger;
         private UdpClient? _udpClient;
         private CancellationTokenSource? _recieveCts;
         private int _messageIdCounter;
         private readonly ConcurrentDictionary<int, TaskCompletionSource<ProtocolMessage?>> _pendingAcks = new();
         private readonly ConcurrentDictionary<int, byte> _pendingRoomListMsgIds = new();
+
+        public GameClient(IClientLogger? logger = null)
+        {
+            _logger = logger ?? NullClientLogger.Instance;
+        }
 
         private string _nickname = string.Empty;
         private string _currentOpponent = string.Empty;
@@ -79,6 +86,8 @@ namespace ConnectFour.Network
                 LastConnectedState = "LOBBY";
                 _clientState = ClientState.Connecting;
 
+                _logger.Info("Network", $"Connecting to {host.Trim()}:{port} as '{_nickname}'.");
+
                 _udpClient = new UdpClient();
                 _udpClient.Connect(host.Trim(), port);
 
@@ -106,12 +115,14 @@ namespace ConnectFour.Network
                         _lastPingSent = DateTime.UtcNow;
                         _isConnected = true;
                         _isReconnecting = false;
+                        _logger.Info("Network", $"Connected as '{_nickname}' (state: {_clientState}).");
                         _ = HeartbeatLoopAsync(_recieveCts.Token);
                         return true;
                     }
 
                     if (completedTask != tcs.Task)
                     {
+                        _logger.Warning("Network", $"Connection to {host.Trim()}:{port} timed out (no ACK).");
                         ConnectionErrorOccurred?.Invoke("Server neodpovídá (vypršel časový limit).");
                     }
 
@@ -125,6 +136,7 @@ namespace ConnectFour.Network
             }
             catch (Exception ex)
             {
+                _logger.Error("Network", $"Connection to {host.Trim()}:{port} failed.", ex);
                 ConnectionErrorOccurred?.Invoke($"Připojení selhalo: {ex.Message}");
                 await DisconnectInternalAsync(sendDisconnect: false);
                 return false;
@@ -138,12 +150,18 @@ namespace ConnectFour.Network
 
         private async Task DisconnectInternalAsync(bool sendDisconnect)
         {
+            bool wasActive = _isConnected || _udpClient != null;
             _isConnected = false;
             _isReconnecting = false;
             _hasPendingRoomRequest = false;
             _clientState = ClientState.Disconnected;
             _currentOpponent = string.Empty;
             _pendingRoomListMsgIds.Clear();
+
+            if (wasActive)
+            {
+                _logger.Info("Network", $"Disconnecting from server (sendDisconnect: {sendDisconnect}).");
+            }
 
             if (sendDisconnect && _udpClient != null)
             {
@@ -181,11 +199,13 @@ namespace ConnectFour.Network
             int errorCount = Interlocked.Increment(ref _serverErrorCount);
             if (errorCount >= MaxServerErrors)
             {
+                _logger.Error("Protocol", $"Invalid server message limit reached ({errorCount}/{MaxServerErrors}): {reason}. Disconnecting.");
                 await DisconnectInternalAsync(sendDisconnect: false);
                 NotifyServerDisconnected($"Odpojeno od serveru: překročen limit nevalidních zpráv ({MaxServerErrors}). Poslední chyba: {reason}");
                 return true;
             }
 
+            _logger.Warning("Protocol", $"Invalid server message ({errorCount}/{MaxServerErrors}): {reason}");
             ConnectionErrorOccurred?.Invoke($"Nevalidní zpráva od serveru ({errorCount}/{MaxServerErrors}): {reason}");
             return false;
         }
@@ -208,6 +228,7 @@ namespace ConnectFour.Network
                             _isReconnecting = true;
                             _reconnectingSince = now;
                             _lastReconnectAttempt = DateTime.MinValue;
+                            _logger.Warning("Network", "Server connection lost (short drop). Starting automatic reconnect (15 s).");
                             ServerReconnecting?.Invoke("Spojení se serverem přerušeno. Pokouším se automaticky znovu připojit (15 s)...");
                         }
                         else if (now - _lastPingSent >= PingInterval)
@@ -221,6 +242,7 @@ namespace ConnectFour.Network
                     {
                         if (now - _reconnectingSince >= ReconnectWindow)
                         {
+                            _logger.Error("Network", "Long disconnect timeout (15 s reconnect window expired). Disconnecting.");
                             await DisconnectInternalAsync(sendDisconnect: false);
                             NotifyServerDisconnected("Dlouhodobý výpadek spojení se serverem (15 s). Připojte se prosím znovu.");
                             break;
@@ -229,6 +251,7 @@ namespace ConnectFour.Network
                         if (now - _lastReconnectAttempt >= ReconnectRetryInterval)
                         {
                             _lastReconnectAttempt = now;
+                            _logger.Info("Network", $"Sending automatic reconnect attempt for '{_nickname}'.");
                             var parameters = new Dictionary<string, string> { { "USER", _nickname } };
                             await SendMessageAsync(new ProtocolMessage("CONNECT", GetNextMessageId(), parameters));
                         }
@@ -268,6 +291,7 @@ namespace ConnectFour.Network
 
                 if (!_isReconnecting && _isConnected)
                 {
+                    _logger.Warning("Network", $"Request {command} (msgid: {msgId}) timed out without ACK.");
                     ConnectionErrorOccurred?.Invoke($"Server nepotvrdil požadavek {command} (vypršel časový limit).");
                 }
                 return false;
@@ -291,30 +315,35 @@ namespace ConnectFour.Network
 
         public async Task<bool> CreateRoomAsync(string roomName)
         {
+            _logger.Info("Lobby", $"Creating room '{roomName}'.");
             _hasPendingRoomRequest = true;
             var parameters = new Dictionary<string, string> { { "ROOM", roomName } };
             bool accepted = await SendRequestWithAckAsync("CREATE_ROOM", parameters);
             if (!accepted)
             {
                 _hasPendingRoomRequest = false;
+                _logger.Warning("Lobby", $"Create room '{roomName}' was not accepted.");
             }
             return accepted;
         }
 
         public async Task<bool> JoinRoomAsync(int roomId)
         {
+            _logger.Info("Lobby", $"Joining room #{roomId}.");
             _hasPendingRoomRequest = true;
             var parameters = new Dictionary<string, string> { { "ROOMID", roomId.ToString() } };
             bool accepted = await SendRequestWithAckAsync("JOIN_ROOM", parameters);
             if (!accepted)
             {
                 _hasPendingRoomRequest = false;
+                _logger.Warning("Lobby", $"Join room #{roomId} was not accepted.");
             }
             return accepted;
         }
 
         public async Task LeaveRoomAsync()
         {
+            _logger.Info("Game", "Leaving current room.");
             _hasPendingRoomRequest = false;
             _currentOpponent = string.Empty;
             if (_isConnected)
@@ -326,6 +355,7 @@ namespace ConnectFour.Network
 
         public async Task<bool> DropTokenAsync(int columnIndex)
         {
+            _logger.Info("Game", $"Sending DROP in column {columnIndex}.");
             var parameters = new Dictionary<string, string> { { "COLUMN", columnIndex.ToString() } };
             return await SendRequestWithAckAsync("DROP", parameters);
         }
@@ -383,6 +413,7 @@ namespace ConnectFour.Network
                     }
                     else if (serverDisconnectReason != null)
                     {
+                        _logger.Warning("Network", $"Disconnected by server: {serverDisconnectReason}");
                         await DisconnectInternalAsync(sendDisconnect: false);
                         NotifyServerDisconnected($"Server vás odpojil: {serverDisconnectReason}");
                         break;
@@ -390,15 +421,17 @@ namespace ConnectFour.Network
                 }
                 catch (OperationCanceledException) { break; }
                 catch (ObjectDisposedException) { break; }
-                catch (SocketException)
+                catch (SocketException ex)
                 {
                     if (token.IsCancellationRequested) break;
+                    _logger.Debug("Network", $"SocketException in receive loop: {ex.SocketErrorCode}");
                     try { await Task.Delay(100, token); } catch (OperationCanceledException) { break; }
                 }
                 catch (Exception ex)
                 {
                     if (!token.IsCancellationRequested)
                     {
+                        _logger.Error("Network", "Unexpected error while receiving datagram.", ex);
                         ConnectionErrorOccurred?.Invoke($"Error receiving message: {ex.Message}");
                     }
                 }
@@ -435,6 +468,7 @@ namespace ConnectFour.Network
                 LastConnectedState = state.ToUpperInvariant();
             }
 
+            _logger.Info("Network", $"Connection to server recovered (state: {state ?? _clientState.ToString()}).");
             ServerReconnected?.Invoke("Spojení se serverem bylo obnoveno.");
 
             if (string.Equals(state, "LOBBY", StringComparison.OrdinalIgnoreCase))
@@ -577,6 +611,7 @@ namespace ConnectFour.Network
             }
             if (!_isReconnecting)
             {
+                _logger.Warning("Server", $"Server error (msgid: {message.MessageId?.ToString() ?? "-"}): {errorMsg}");
                 ConnectionErrorOccurred?.Invoke($"Chyba serveru: {errorMsg}");
             }
             return true;
@@ -618,6 +653,7 @@ namespace ConnectFour.Network
             _currentOpponent = opponent;
             _clientState = ClientState.InGame;
 
+            _logger.Info("Game", $"Game started vs '{opponent}'. Starting turn: '{turn}'.");
             MarkRecoveredIfNeeded("IN_GAME");
             GameStarted?.Invoke(new GameStartInfo(opponent, turn));
             return true;
@@ -660,6 +696,7 @@ namespace ConnectFour.Network
             }
 
             _lastServerActivity = DateTime.UtcNow;
+            _logger.Info("Game", $"Board update: '{player}' -> col {col}, row {row} (next turn: '{nextTurn}').");
             MarkRecoveredIfNeeded("IN_GAME");
             BoardUpdated?.Invoke(new BoardUpdateInfo(col, row, player, nextTurn));
             return true;
@@ -722,6 +759,7 @@ namespace ConnectFour.Network
             }
 
             _lastServerActivity = DateTime.UtcNow;
+            _logger.Info("Lobby", $"Received rooms list ({rooms.Count} room(s)).");
             MarkRecoveredIfNeeded("LOBBY");
             LobbyUpdated?.Invoke(rooms);
             return true;
@@ -776,6 +814,7 @@ namespace ConnectFour.Network
             _currentOpponent = string.Empty;
             _hasPendingRoomRequest = false;
 
+            _logger.Info("Game", isDraw ? "Game over: DRAW. State -> Lobby." : $"Game over: winner '{winner}'. State -> Lobby.");
             MarkRecoveredIfNeeded();
             GameOverReceived?.Invoke(new GameOverInfo(winner, isDraw));
             return true;
@@ -862,6 +901,7 @@ namespace ConnectFour.Network
             _hasPendingRoomRequest = false;
             _currentOpponent = parsedState.Value == ClientState.InGame ? opponent : string.Empty;
 
+            _logger.Info("Game", $"Game state synced: state={syncState}, room='{roomName}', opponent='{opponent}', turn='{turn}', opponentDisconnected={oppDisc}.");
             MarkRecoveredIfNeeded(syncState);
             GameStateSynced?.Invoke(new GameSyncInfo(
                 syncState!,
@@ -925,6 +965,15 @@ namespace ConnectFour.Network
                 _clientState = ClientState.Lobby;
                 _currentOpponent = string.Empty;
                 _hasPendingRoomRequest = false;
+                _logger.Warning("Game", $"Opponent '{player}' long drop detected. Returning to Lobby.");
+            }
+            else if (status == PlayerStatus.ShortDrop)
+            {
+                _logger.Warning("Game", $"Opponent '{player}' short drop detected (game paused).");
+            }
+            else if (status == PlayerStatus.Reconnected)
+            {
+                _logger.Info("Game", $"Opponent '{player}' reconnected. Current turn: '{turn}'.");
             }
 
             MarkRecoveredIfNeeded();

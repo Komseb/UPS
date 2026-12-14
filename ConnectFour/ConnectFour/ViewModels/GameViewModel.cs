@@ -337,6 +337,7 @@ namespace ConnectFour.ViewModels
 
             if (BoardCells[column].Value != 0)
             {
+                _main.Logger.Warning("Validation", $"Blocked move into full column {column + 1}.");
                 _main.IsErrorBanner = true;
                 _main.StatusBanner = $"Sloupec {column + 1} je již plný. Zvolte jiný sloupec.";
                 NotifyDropAvailabilityChanged();
@@ -360,7 +361,7 @@ namespace ConnectFour.ViewModels
             {
                 _isMovePending = false;
                 NotifyDropAvailabilityChanged();
-                Console.WriteLine($"Error dropping token: {ex.Message}");
+                _main.Logger.Error("Game", $"Error dropping token in column {column}.", ex);
             }
         }
 
@@ -372,7 +373,7 @@ namespace ConnectFour.ViewModels
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error leaving room: {ex.Message}");
+                _main.Logger.Error("Game", "Error leaving room.", ex);
             }
 
             ResetBoard();

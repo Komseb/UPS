@@ -72,7 +72,7 @@ namespace ConnectFour.ViewModels
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error requesting rooms: {ex.Message}");
+                _main.Logger.Error("Lobby", "Error requesting rooms.", ex);
             }
         }
 
@@ -125,7 +125,7 @@ namespace ConnectFour.ViewModels
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error creating room: {ex.Message}");
+                _main.Logger.Error("Lobby", $"Error creating room '{roomName}'.", ex);
                 _main.IsErrorBanner = true;
                 _main.StatusBanner = $"Nepodařilo se vytvořit místnost: {ex.Message}";
             }
@@ -192,7 +192,7 @@ namespace ConnectFour.ViewModels
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error joining room: {ex.Message}");
+                _main.Logger.Error("Lobby", $"Error joining room #{roomId}.", ex);
                 _main.IsErrorBanner = true;
                 _main.StatusBanner = $"Nepodařilo se vstoupit do místnosti: {ex.Message}";
             }
@@ -210,7 +210,7 @@ namespace ConnectFour.ViewModels
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"Error disconnecting: {ex.Message}");
+                _main.Logger.Error("Lobby", "Error disconnecting from server.", ex);
             }
 
             Rooms.Clear();

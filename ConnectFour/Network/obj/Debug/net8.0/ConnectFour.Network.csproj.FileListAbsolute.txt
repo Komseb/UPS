@@ -34,3 +34,7 @@ C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\ne
 C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\refint\ConnectFour.Network.dll
 C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\ConnectFour.Network.pdb
 C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\ref\ConnectFour.Network.dll
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\bin\Debug\net8.0\ConnectFour.Logging.dll
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\bin\Debug\net8.0\ConnectFour.Logging.pdb
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\ConnectFour.Network.csproj.AssemblyReference.cache
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\ConnectF.8DE802F4.Up2Date

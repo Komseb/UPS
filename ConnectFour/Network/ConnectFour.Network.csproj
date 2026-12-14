@@ -6,4 +6,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\Logging\ConnectFour.Logging.csproj" />
+  </ItemGroup>
+
 </Project>

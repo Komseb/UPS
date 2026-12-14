@@ -141,6 +141,7 @@ namespace ConnectFour.ViewModels
 
         private void ShowValidationError(string message)
         {
+            _main.Logger.Warning("Validation", $"Connection input rejected: {message}");
             _main.IsErrorBanner = true;
             _main.StatusBanner = message;
         }
@@ -182,7 +183,7 @@ namespace ConnectFour.ViewModels
                 }
                 else
                 {
-                    Console.WriteLine("Failed to connect to the server.");
+                    _main.Logger.Warning("UI", $"Failed to connect to {host}:{port} as '{nickname}'.");
                 }
             }
             finally
