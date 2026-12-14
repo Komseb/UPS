@@ -22,3 +22,15 @@ C:/Users/jarda/Documents/FAV/Materials/ZS_3/UPS/ConnectFour/Network/obj/Debug/ne
 C:/Users/jarda/Documents/FAV/Materials/ZS_3/UPS/ConnectFour/Network/obj/Debug/net8.0/ref/ConnectFour.Network.dll
 C:/Users/jarda/Documents/FAV/Materials/ZS_3/UPS/ConnectFour/Network/obj/Debug/net8.0/ConnectFour.Network.sourcelink.json
 /mnt/c/Users/jarda/Documents/FAV/Materials/ZS_3/UPS/ConnectFour/Network/obj/Debug/net8.0/ConnectFour.Network.sourcelink.json
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\bin\Debug\net8.0\ConnectFour.Network.deps.json
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\bin\Debug\net8.0\ConnectFour.Network.dll
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\bin\Debug\net8.0\ConnectFour.Network.pdb
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\ConnectFour.Network.GeneratedMSBuildEditorConfig.editorconfig
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\ConnectFour.Network.AssemblyInfoInputs.cache
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\ConnectFour.Network.AssemblyInfo.cs
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\ConnectFour.Network.csproj.CoreCompileInputs.cache
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\ConnectFour.Network.sourcelink.json
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\ConnectFour.Network.dll
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\refint\ConnectFour.Network.dll
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\ConnectFour.Network.pdb
+C:\Users\jarda\Documents\FAV\Materials\ZS_3\UPS\ConnectFour\Network\obj\Debug\net8.0\ref\ConnectFour.Network.dll

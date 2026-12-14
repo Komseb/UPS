@@ -1,4 +1,5 @@
-﻿using CommunityToolkit.Mvvm.ComponentModel;
+﻿using Avalonia.Threading;
+using System;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 
@@ -12,9 +13,11 @@ public class ViewModelBase : INotifyPropertyChanged
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
     }
 }
+
 public partial class MainViewModel : ViewModelBase
 {
-    ViewModelBase _currentView;
+    private ViewModelBase _currentView;
+    private string _statusBanner = string.Empty;
 
     public ViewModelBase CurrentView
     {
@@ -28,6 +31,22 @@ public partial class MainViewModel : ViewModelBase
             }
         }
     }
+
+    public string StatusBanner
+    {
+        get => _statusBanner;
+        set
+        {
+            if (_statusBanner != value)
+            {
+                _statusBanner = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(HasStatusBanner));
+            }
+        }
+    }
+
+    public bool HasStatusBanner => !string.IsNullOrEmpty(StatusBanner);
 
     public IGameClient GameClient { get; }
     public ConnectionViewModel ConnectionVm { get; }
@@ -44,9 +63,55 @@ public partial class MainViewModel : ViewModelBase
 
         GameClient.ConnectionErrorOccurred += (error) =>
         {
-            // Handle connection errors, e.g., show a message to the user
-            // For simplicity, we just navigate back to the connection view
             Console.WriteLine($"Connection error occurred: {error}");
+            Dispatcher.UIThread.Post(() => StatusBanner = error);
+        };
+
+        GameClient.ServerReconnecting += (msg) =>
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                GameVm.SetServerReconnecting(true);
+                StatusBanner = msg;
+            });
+        };
+
+        GameClient.ServerReconnected += (_) =>
+        {
+            Dispatcher.UIThread.Post(async () =>
+            {
+                GameVm.SetServerReconnecting(false);
+                StatusBanner = string.Empty;
+                if (CurrentView == LobbyVm)
+                {
+                    await LobbyVm.RefreshRooms();
+                }
+            });
+        };
+
+        GameClient.ServerDisconnected += (msg) =>
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                GameVm.SetServerReconnecting(false);
+                GameVm.ResetBoard();
+                LobbyVm.Rooms.Clear();
+                NavigateTo(ConnectionVm);
+                StatusBanner = msg;
+            });
+        };
+
+        GameClient.ReturnedToLobby += () =>
+        {
+            Dispatcher.UIThread.Post(async () =>
+            {
+                if (CurrentView == GameVm)
+                {
+                    GameVm.ResetBoard();
+                    NavigateTo(LobbyVm);
+                    await LobbyVm.RefreshRooms();
+                }
+            });
         };
     }
 

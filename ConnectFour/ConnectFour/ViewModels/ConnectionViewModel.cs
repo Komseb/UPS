@@ -21,11 +21,32 @@ namespace ConnectFour.ViewModels
 
         public async Task Connect()
         {
-            bool isConnected = await _main.GameClient.ConnectAsync(Host, int.Parse(Port), Nickname);
+            if (!int.TryParse(Port?.Trim(), out int port) || port < 1 || port > 65535)
+            {
+                _main.StatusBanner = "Neplatný port (1–65535).";
+                return;
+            }
+
+            Nickname = Nickname?.Trim() ?? string.Empty;
+            _main.StatusBanner = string.Empty;
+
+            bool isConnected = await _main.GameClient.ConnectAsync(Host, port, Nickname);
             if (isConnected)
             {
-                _main.NavigateTo(_main.LobbyVm);
-                await _main.LobbyVm.RefreshRooms();
+                string state = _main.GameClient.LastConnectedState;
+                if (state == "IN_GAME" || state == "IN_ROOM")
+                {
+                    if (_main.CurrentView == this)
+                    {
+                        _main.GameVm.StatusText = "Obnovování hry...";
+                        _main.NavigateTo(_main.GameVm);
+                    }
+                }
+                else if (_main.CurrentView == this)
+                {
+                    _main.NavigateTo(_main.LobbyVm);
+                    await _main.LobbyVm.RefreshRooms();
+                }
             }
             else
             {

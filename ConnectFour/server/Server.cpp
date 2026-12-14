@@ -117,7 +117,8 @@ bool Server::start() {
     std::cout << "========================================================\n";
     std::cout << "  Connect Four Server running on UDP " << ip_address_ << ":" << port_ << "\n";
     std::cout << "  Max rooms: " << max_rooms_ << " | Max players: " << max_players_  << " | Worker threads: " << worker_count_ << "\n";
-    std::cout << "  Heartbeat timeout: " << HEARTBEAT_TIMEOUT_SEC << " s | Max errors: " << MAX_CLIENT_ERRORS << "\n";
+    std::cout << "  Short drop: " << SHORT_DROP_SEC << " s | Reconnect window: "
+              << RECONNECT_TIMEOUT_SEC << " s | Max errors: " << MAX_CLIENT_ERRORS << "\n";
     std::cout << "========================================================\n";
 
     run();
@@ -243,7 +244,11 @@ void Server::processMessage(const Message& msg, const struct sockaddr_in& client
         return;
     }
 
-    player->updateActivity();
+    if (player->getState() == PlayerState::DISCONNECTED && msg.command != "DISCONNECT") {
+        restorePlayer(player, true);
+    } else {
+        player->updateActivity();
+    }
 
     if (msg.command == "PING") {
         handlePing(msg, player);
@@ -283,8 +288,15 @@ void Server::handleConnect(const Message& msg, const struct sockaddr_in& client_
 
     if (existing != nullptr) {
         if (existing->getNickname() == nickname) {
-            existing->updateActivity();
-            sendAck(msg.message_id, client_addr);
+            if (existing->getState() == PlayerState::DISCONNECTED) {
+                restorePlayer(existing, false);
+            } else {
+                existing->updateActivity();
+            }
+            Message ack("ACK", msg.message_id);
+            ack.set("STATE", Player::stateToString(existing->getState()));
+            sendMessage(ack, client_addr);
+            if (existing->getRoomId() != -1) sendGameSync(existing);
             return;
         } else {
             sendError(msg.message_id, "Endpoint already registered with different nickname", client_addr);
@@ -292,8 +304,23 @@ void Server::handleConnect(const Message& msg, const struct sockaddr_in& client_
         }
     }
 
-    //kontrola, zda nickname neni jiz pouzit
-    if (players_by_nick_.find(nickname) != players_by_nick_.end()) {
+    // pokud je hrac s touto prezdivkou v kratkem vypadku, povolime reconnect z nove adresy/portu
+    auto nick_it = players_by_nick_.find(nickname);
+    if (nick_it != players_by_nick_.end()) {
+        Player* existing_by_nick = nick_it->second;
+        if (existing_by_nick->getState() == PlayerState::DISCONNECTED) {
+            players_by_endpoint_.erase(existing_by_nick->getEndpointString());
+            existing_by_nick->updateAddress(client_addr);
+            players_by_endpoint_[endpoint] = existing_by_nick;
+            existing_by_nick->resetErrorCount();
+            restorePlayer(existing_by_nick, false);
+
+            Message ack("ACK", msg.message_id);
+            ack.set("STATE", Player::stateToString(existing_by_nick->getState()));
+            sendMessage(ack, client_addr);
+            if (existing_by_nick->getRoomId() != -1) sendGameSync(existing_by_nick);
+            return;
+        }
         sendError(msg.message_id, "Nickname '" + nickname + "' is already in use", client_addr);
         return;
     }
@@ -304,13 +331,15 @@ void Server::handleConnect(const Message& msg, const struct sockaddr_in& client_
         return;
     }
 
-    //vyt5voreni noveho hrace
+    //vytvoreni noveho hrace
     Player* new_player = new Player(nickname, client_addr);
     players_by_endpoint_[endpoint] = new_player;
     players_by_nick_[nickname] = new_player;
 
     std::cout << "[SERVER] Player connected: '" << nickname << "' from " << endpoint << "\n";
-    sendAck(msg.message_id, client_addr);
+    Message ack("ACK", msg.message_id);
+    ack.set("STATE", "LOBBY");
+    sendMessage(ack, client_addr);
 }
 
 void Server::handleGetRooms(const Message& msg, Player* player) {
@@ -431,13 +460,16 @@ void Server::handleLeaveRoom(const Message& msg, Player* player) {
         // Pokud v místnosti byl protihráč, ukončíme hru v jeho prospěch a vrátíme ho do lobby
         if (opponent != nullptr) {
             opponent->setRoomId(-1);
-            opponent->setState(PlayerState::LOBBY);
             opponent->setSymbol(Cell::EMPTY);
-
-            Message go("GAME_OVER");
-            go.set("WINNER", opponent->getNickname());
-            go.set("DRAW", "0");
-            sendMessage(go, opponent);
+            if (opponent->getState() == PlayerState::DISCONNECTED) {
+                opponent->setPreviousState(PlayerState::LOBBY);
+            } else {
+                opponent->setState(PlayerState::LOBBY);
+                Message go("GAME_OVER");
+                go.set("WINNER", opponent->getNickname());
+                go.set("DRAW", "0");
+                sendMessage(go, opponent);
+            }
         }
 
         // Místnost kompletně zrušíme
@@ -469,6 +501,11 @@ void Server::handleDropToken(const Message& msg, Player* player) {
     }
 
     Room* room = it->second;
+    Player* opponent = room->getOpponent(player);
+    if (opponent != nullptr && opponent->getState() == PlayerState::DISCONNECTED) {
+        sendError(msg.message_id, "Game is paused: opponent is temporarily disconnected", player->getAddress());
+        return;
+    }
 
     if (room->getCurrentPlayer() != player) {
         player->incrementErrorCount();
@@ -498,7 +535,6 @@ void Server::handleDropToken(const Message& msg, Player* player) {
 
     sendAck(msg.message_id, player->getAddress());
 
-    Player* opponent = room->getOpponent(player);
     GameState state = room->getGame().getState();
 
     if (state == GameState::WON_PLAYER_1 || state == GameState::WON_PLAYER_2) {
@@ -608,23 +644,100 @@ void Server::sendError(int msg_id, const std::string& error_text, const struct s
     sendMessage(err, addr);
 }
 
-void Server::checkHeartbeats() {
-    std::lock_guard<std::mutex> lock(state_mutex_);
-    std::vector<Player*> timed_out_players;
+void Server::sendGameSync(const Player* player) {
+    if (player == nullptr || player->getRoomId() == -1) return;
+    auto it = rooms_.find(player->getRoomId());
+    if (it == rooms_.end()) return;
 
-    for (const auto& pair : players_by_endpoint_) {
-        Player* player = pair.second;
-        if (player->getSecondsSinceLastActivity() > HEARTBEAT_TIMEOUT_SEC) {
-            timed_out_players.push_back(player);
-        }
+    const Room* room = it->second;
+    Message sync("GAME_SYNC");
+    sync.set("STATE", Player::stateToString(player->getState()));
+    sync.set("ROOM", room->getName());
+
+    if (room->getState() == RoomState::PLAYING) {
+        const Player* opponent = room->getOpponent(player);
+        const Player* p1 = room->getPlayer1();
+        const Player* current = room->getCurrentPlayer();
+
+        sync.set("OPPONENT", opponent != nullptr ? opponent->getNickname() : "");
+        sync.set("STARTING_PLAYER", p1 != nullptr ? p1->getNickname() : "");
+        sync.set("TURN", current != nullptr ? current->getNickname() : "");
+        sync.set("OPPONENT_DISCONNECTED",
+                 (opponent != nullptr && opponent->getState() == PlayerState::DISCONNECTED) ? "1" : "0");
+        sync.set("BOARD", room->getGame().serializeBoard());
     }
+    sendMessage(sync, player);
+}
 
-    for (Player* player : timed_out_players) {
-        disconnectPlayer(player, "Heartbeat timeout (30 seconds of inactivity)");
+void Server::sendOpponentStatus(const Player* target, const std::string& status,
+                                const std::string& player_nick, const std::string& turn_nick) {
+    if (target == nullptr || target->getState() == PlayerState::DISCONNECTED) return;
+
+    Message msg("OPPONENT_STATUS");
+    msg.set("STATUS", status);
+    msg.set("PLAYER", player_nick);
+    if (!turn_nick.empty()) {
+        msg.set("TURN", turn_nick);
+    }
+    sendMessage(msg, target);
+}
+
+void Server::restorePlayer(Player* player, bool send_sync) {
+    if (player == nullptr) return;
+    player->restoreState();
+    std::cout << "[SERVER] Player '" << player->getNickname() << "' reconnected.\n";
+
+    if (player->getRoomId() != -1) {
+        auto it = rooms_.find(player->getRoomId());
+        if (it != rooms_.end()) {
+            Room* room = it->second;
+            Player* opponent = room->getOpponent(player);
+            Player* current = room->getCurrentPlayer();
+            std::string turn_nick = (current != nullptr) ? current->getNickname() : "";
+            sendOpponentStatus(opponent, "RECONNECTED", player->getNickname(), turn_nick);
+            if (send_sync) sendGameSync(player);
+        } else {
+            player->setRoomId(-1);
+            player->setState(PlayerState::LOBBY);
+            player->setSymbol(Cell::EMPTY);
+        }
     }
 }
 
-void Server::disconnectPlayer(Player* player, const std::string& reason) {
+void Server::checkHeartbeats() {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    std::vector<Player*> short_dropped;
+    std::vector<Player*> long_dropped;
+
+    for (const auto& pair : players_by_endpoint_) {
+        Player* player = pair.second;
+        if (player->getState() != PlayerState::DISCONNECTED) {
+            if (player->getSecondsSinceLastActivity() >= SHORT_DROP_SEC) {
+                short_dropped.push_back(player);
+            }
+        } else if (player->getSecondsDisconnected() >= RECONNECT_TIMEOUT_SEC) {
+            long_dropped.push_back(player);
+        }
+    }
+
+    for (Player* player : short_dropped) {
+        player->markDisconnected();
+        std::cout << "[SERVER] Player '" << player->getNickname()
+                  << "' short disconnect (waiting " << RECONNECT_TIMEOUT_SEC << " s).\n";
+        if (player->getRoomId() != -1) {
+            auto it = rooms_.find(player->getRoomId());
+            if (it != rooms_.end()) {
+                sendOpponentStatus(it->second->getOpponent(player), "SHORT_DROP", player->getNickname());
+            }
+        }
+    }
+
+    for (Player* player : long_dropped) {
+        disconnectPlayer(player, "Long disconnect timeout (15s reconnect window expired)", true);
+    }
+}
+
+void Server::disconnectPlayer(Player* player, const std::string& reason, bool is_long_drop) {
     if (player == nullptr) return;
 
     std::cout << "[SERVER] Disconnecting player '" << player->getNickname() 
@@ -639,13 +752,20 @@ void Server::disconnectPlayer(Player* player, const std::string& reason) {
 
             if (opponent != nullptr) {
                 opponent->setRoomId(-1);
-                opponent->setState(PlayerState::LOBBY);
                 opponent->setSymbol(Cell::EMPTY);
-
-                Message go("GAME_OVER");
-                go.set("WINNER", opponent->getNickname());
-                go.set("DRAW", "0");
-                sendMessage(go, opponent);
+                if (opponent->getState() == PlayerState::DISCONNECTED) {
+                    opponent->setPreviousState(PlayerState::LOBBY);
+                } else {
+                    opponent->setState(PlayerState::LOBBY);
+                    if (is_long_drop) {
+                        sendOpponentStatus(opponent, "LONG_DROP", player->getNickname());
+                    } else {
+                        Message go("GAME_OVER");
+                        go.set("WINNER", opponent->getNickname());
+                        go.set("DRAW", "0");
+                        sendMessage(go, opponent);
+                    }
+                }
             }
 
             delete room;

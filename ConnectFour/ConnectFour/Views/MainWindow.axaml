@@ -7,6 +7,11 @@
         Width="900" Height="700"
         WindowStartupLocation="CenterScreen">
 
-    <!-- Zobrazení aktuálního ViewModelu pomocí ContentControl -->
-    <ContentControl Content="{Binding CurrentView}" />
+    <Grid RowDefinitions="Auto, *">
+        <Border Grid.Row="0" IsVisible="{Binding HasStatusBanner}" Background="#D97706" Padding="12,8">
+            <TextBlock Text="{Binding StatusBanner}" Foreground="#FFFFFF" FontWeight="SemiBold" TextWrapping="Wrap" HorizontalAlignment="Center"/>
+        </Border>
+        <!-- Zobrazení aktuálního ViewModelu pomocí ContentControl -->
+        <ContentControl Grid.Row="1" Content="{Binding CurrentView}" />
+    </Grid>
 </Window>

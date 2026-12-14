@@ -39,8 +39,11 @@ namespace ConnectFour.ViewModels
 
         private readonly MainViewModel _main;
         private string _statusText = "Čekání na protihráče...";
-        private bool _canDrop = false;
+        private bool _isMyTurn = false;
+        private bool _isMovePending = false;
         private bool _isGameOver = false;
+        private bool _isOpponentDisconnected = false;
+        private bool _isServerReconnecting = false;
         private string _opponentNickname = string.Empty;
         private string _startingPlayerNickname = string.Empty;
 
@@ -59,18 +62,8 @@ namespace ConnectFour.ViewModels
             }
         }
 
-        public bool CanDrop
-        {
-            get => _canDrop;
-            set
-            {
-                if (_canDrop != value)
-                {
-                    _canDrop = value;
-                    OnPropertyChanged();
-                }
-            }
-        }
+        public bool CanDrop =>
+            _isMyTurn && !_isMovePending && !IsGameOver && !_isOpponentDisconnected && !_isServerReconnecting;
 
         public bool IsGameOver
         {
@@ -82,6 +75,7 @@ namespace ConnectFour.ViewModels
                     _isGameOver = value;
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(LeaveButtonText));
+                    OnPropertyChanged(nameof(CanDrop));
                 }
             }
         }
@@ -115,6 +109,15 @@ namespace ConnectFour.ViewModels
             _main.GameClient.GameStarted += OnGameStarted;
             _main.GameClient.BoardUpdated += OnBoardUpdated;
             _main.GameClient.GameOverReceived += OnGameOverReceived;
+            _main.GameClient.OpponentStatusChanged += OnOpponentStatusChanged;
+            _main.GameClient.GameStateSynced += OnGameStateSynced;
+        }
+
+        public void SetServerReconnecting(bool reconnecting)
+        {
+            _isServerReconnecting = reconnecting;
+            if (!reconnecting) _isMovePending = false;
+            OnPropertyChanged(nameof(CanDrop));
         }
 
         public void ResetBoard()
@@ -124,10 +127,13 @@ namespace ConnectFour.ViewModels
                 cell.Value = 0;
             }
 
-            CanDrop = false;
+            _isMyTurn = false;
+            _isMovePending = false;
+            _isOpponentDisconnected = false;
             IsGameOver = false;
             OpponentNickname = string.Empty;
             _startingPlayerNickname = string.Empty;
+            OnPropertyChanged(nameof(CanDrop));
         }
 
         private void OnGameStarted(GameStartInfo info)
@@ -139,20 +145,15 @@ namespace ConnectFour.ViewModels
                 _startingPlayerNickname = info.StartingPlayerNickname;
 
                 string myNick = _main.ConnectionVm.Nickname;
-                bool isMyTurn = (info.StartingPlayerNickname == myNick);
-                CanDrop = isMyTurn;
+                _isMyTurn = (info.StartingPlayerNickname == myNick);
+                OnPropertyChanged(nameof(CanDrop));
 
-                string myColor = isMyTurn ? "Červená (X)" : "Žlutá (O)";
-                string opponentColor = isMyTurn ? "Žlutá (O)" : "Červená (X)";
+                string myColor = _isMyTurn ? "Červená (X)" : "Žlutá (O)";
+                string opponentColor = _isMyTurn ? "Žlutá (O)" : "Červená (X)";
 
-                if (isMyTurn)
-                {
-                    StatusText = $"Zápas zahájen proti {OpponentNickname} ({opponentColor}). Jste na tahu! ({myColor})";
-                }
-                else
-                {
-                    StatusText = $"Zápas zahájen proti {OpponentNickname} ({opponentColor}). Na tahu je soupeř ({opponentColor})...";
-                }
+                StatusText = _isMyTurn
+                    ? $"Zápas zahájen proti {OpponentNickname} ({opponentColor}). Jste na tahu! ({myColor})"
+                    : $"Zápas zahájen proti {OpponentNickname} ({opponentColor}). Na tahu je soupeř ({opponentColor})...";
             });
         }
 
@@ -170,11 +171,11 @@ namespace ConnectFour.ViewModels
 
                 if (!IsGameOver && !string.IsNullOrEmpty(info.NextTurnNickname))
                 {
-                    string myNick = _main.ConnectionVm.Nickname;
-                    bool isMyTurn = (info.NextTurnNickname == myNick);
-                    CanDrop = isMyTurn;
+                    _isMyTurn = (info.NextTurnNickname == _main.ConnectionVm.Nickname);
+                    _isMovePending = false;
+                    OnPropertyChanged(nameof(CanDrop));
 
-                    StatusText = isMyTurn
+                    StatusText = _isMyTurn
                         ? $"Váš tah! ({info.PlayerNickname} vhodil do sloupce {info.Column + 1})"
                         : $"Na tahu je {info.NextTurnNickname}...";
                 }
@@ -185,7 +186,9 @@ namespace ConnectFour.ViewModels
         {
             Dispatcher.UIThread.Post(() =>
             {
-                CanDrop = false;
+                _isMyTurn = false;
+                _isMovePending = false;
+                _isOpponentDisconnected = false;
                 IsGameOver = true;
 
                 if (info.IsDraw)
@@ -199,6 +202,82 @@ namespace ConnectFour.ViewModels
                 else
                 {
                     StatusText = $"Konec hry: Vítězem je {info.WinnerNickname}.";
+                }
+            });
+        }
+
+        private void OnOpponentStatusChanged(OpponentStatusInfo info)
+        {
+            Dispatcher.UIThread.Post(async () =>
+            {
+                switch (info.Status)
+                {
+                    case PlayerStatus.ShortDrop:
+                        _isOpponentDisconnected = true;
+                        OnPropertyChanged(nameof(CanDrop));
+                        StatusText = $"Protihráč {info.PlayerNickname} je dočasně nedostupný (čekání 15 s)...";
+                        break;
+
+                    case PlayerStatus.Reconnected:
+                        _isOpponentDisconnected = false;
+                        _isMovePending = false;
+                        if (!string.IsNullOrEmpty(info.CurrentTurnNickname))
+                        {
+                            _isMyTurn = (info.CurrentTurnNickname == _main.ConnectionVm.Nickname);
+                            StatusText = _isMyTurn
+                                ? $"Protihráč {info.PlayerNickname} se vrátil! Jste na tahu."
+                                : $"Protihráč {info.PlayerNickname} se vrátil. Na tahu je {info.CurrentTurnNickname}...";
+                        }
+                        OnPropertyChanged(nameof(CanDrop));
+                        break;
+
+                    case PlayerStatus.LongDrop:
+                        ResetBoard();
+                        _main.NavigateTo(_main.LobbyVm);
+                        _main.StatusBanner = $"Protihráč {info.PlayerNickname} byl dlouhodobě nedostupný. Hra ukončena.";
+                        await _main.LobbyVm.RefreshRooms();
+                        break;
+                }
+            });
+        }
+
+        private void OnGameStateSynced(GameSyncInfo info)
+        {
+            Dispatcher.UIThread.Post(() =>
+            {
+                ResetBoard();
+                if (info.State == "IN_ROOM")
+                {
+                    StatusText = $"Místnost '{info.RoomName}' obnovena. Čekání na protihráče...";
+                    _main.NavigateTo(this);
+                    return;
+                }
+
+                if (info.State == "IN_GAME")
+                {
+                    OpponentNickname = info.OpponentNickname;
+                    _startingPlayerNickname = info.StartingPlayerNickname;
+
+                    if (info.BoardData.Length >= BoardCells.Count)
+                    {
+                        for (int i = 0; i < BoardCells.Count; i++)
+                        {
+                            int val = info.BoardData[i] - '0';
+                            BoardCells[i].Value = (val >= 0 && val <= 2) ? val : 0;
+                        }
+                    }
+
+                    _isMyTurn = (info.CurrentTurnNickname == _main.ConnectionVm.Nickname);
+                    _isOpponentDisconnected = info.OpponentDisconnected;
+                    OnPropertyChanged(nameof(CanDrop));
+
+                    StatusText = _isOpponentDisconnected
+                        ? $"Hra obnovena. Protihráč {OpponentNickname} je dočasně nedostupný..."
+                        : (_isMyTurn
+                            ? $"Hra obnovena proti {OpponentNickname}. Jste na tahu!"
+                            : $"Hra obnovena proti {OpponentNickname}. Na tahu je {info.CurrentTurnNickname}...");
+
+                    _main.NavigateTo(this);
                 }
             });
         }
@@ -226,7 +305,8 @@ namespace ConnectFour.ViewModels
             }
 
             // Dočasně vypneme CanDrop, aby se zamezilo vícenásobnému kliknutí před odpovědí serveru
-            CanDrop = false;
+            _isMovePending = true;
+            OnPropertyChanged(nameof(CanDrop));
 
             try
             {
@@ -234,6 +314,8 @@ namespace ConnectFour.ViewModels
             }
             catch (Exception ex)
             {
+                _isMovePending = false;
+                OnPropertyChanged(nameof(CanDrop));
                 Console.WriteLine($"Error dropping token: {ex.Message}");
             }
         }

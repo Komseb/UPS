@@ -117,3 +117,14 @@ std::string GameEngine::printBoard() const {
     }
     return ss.str();
 }
+
+std::string GameEngine::serializeBoard() const {
+    std::string result;
+    result.reserve(ROWS * COLUMNS);
+    for (int r = 0; r < ROWS; ++r) {
+        for (int c = 0; c < COLUMNS; ++c) {
+            result.push_back(static_cast<char>('0' + static_cast<int>(board_[r][c])));
+        }
+    }
+    return result;
+}

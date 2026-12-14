@@ -49,6 +49,9 @@ public:
     // Textové zobrazení desky pro logování na serveru
     std::string printBoard() const;
 
+    // Serializace desky (42 znaků '0'/'1'/'2') pro obnovu po výpadku
+    std::string serializeBoard() const;
+
 private:
     // Herní deska [řádek][sloupec]
     // Řádek 0 je horní okraj, řádek 5 je dno desky

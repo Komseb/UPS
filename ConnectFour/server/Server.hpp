@@ -26,7 +26,8 @@ public:
     static constexpr int DEFAULT_MAX_ROOMS = 10;
     static constexpr int DEFAULT_MAX_PLAYERS = 20;
     static constexpr int DEFAULT_WORKER_THREADS = 4;
-    static constexpr int HEARTBEAT_TIMEOUT_SEC = 30; //neaktivita klienta
+    static constexpr int SHORT_DROP_SEC = 5;         // detekce kratkeho vypadku
+    static constexpr int RECONNECT_TIMEOUT_SEC = 15; // okno pro zotaveni (15s)
     static constexpr int MAX_CLIENT_ERRORS = 5; //max nevalidnich sprav pred kick
 
     Server(const std::string& ip, int port, 
@@ -84,10 +85,14 @@ private:
     void sendMessage(const Message& msg, const Player* player);
     void sendAck(int msg_id, const struct sockaddr_in& addr);
     void sendError(int msg_id, const std::string& error_text, const struct sockaddr_in& addr);
+    void sendGameSync(const Player* player);
+    void sendOpponentStatus(const Player* target, const std::string& status,
+                            const std::string& player_nick, const std::string& turn_nick = "");
 
     void checkHeartbeats();
+    void restorePlayer(Player* player, bool send_sync);
 
-    void disconnectPlayer(Player* player, const std::string& reason);
+    void disconnectPlayer(Player* player, const std::string& reason, bool is_long_drop = false);
 
     Player* findPlayer(const struct sockaddr_in& addr);
 
