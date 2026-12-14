@@ -351,16 +351,33 @@ void Server::handleConnect(const Message& msg, const struct sockaddr_in& client_
         }
     }
 
-    // pokud je hrac s touto prezdivkou v kratkem vypadku, povolime reconnect z nove adresy/portu
+    // pokud je hrac s touto prezdivkou v kratkem vypadku, nebo se po nečekaném pádu klienta
+    // okamzite pripoji ze stejne IP adresy zpatky do rozehrane hry/mistnosti, povolime reconnect z noveho portu
     auto nick_it = players_by_nick_.find(nickname);
     if (nick_it != players_by_nick_.end()) {
         Player* existing_by_nick = nick_it->second;
-        if (existing_by_nick->getState() == PlayerState::DISCONNECTED) {
-            players_by_endpoint_.erase(existing_by_nick->getEndpointString());
+        bool is_disconnected = (existing_by_nick->getState() == PlayerState::DISCONNECTED);
+        bool same_ip = (existing_by_nick->getAddress().sin_addr.s_addr == client_addr.sin_addr.s_addr);
+        bool in_room_or_game = (existing_by_nick->getState() == PlayerState::IN_ROOM ||
+                                existing_by_nick->getState() == PlayerState::IN_GAME);
+
+        if (is_disconnected || (same_ip && in_room_or_game)) {
+            struct sockaddr_in old_addr = existing_by_nick->getAddress();
+            std::string old_endpoint = existing_by_nick->getEndpointString();
+
+            players_by_endpoint_.erase(old_endpoint);
             existing_by_nick->updateAddress(client_addr);
             players_by_endpoint_[endpoint] = existing_by_nick;
-            existing_by_nick->resetErrorCount();
-            restorePlayer(existing_by_nick, false);
+
+            if (is_disconnected) {
+                existing_by_nick->resetErrorCount();
+                restorePlayer(existing_by_nick, false);
+            } else {
+                existing_by_nick->updateActivity();
+                sendDisconnect("Session resumed from another client instance", old_addr);
+                std::cout << "[SERVER] Player '" << nickname << "' resumed active session from "
+                          << endpoint << " (previous endpoint: " << old_endpoint << ")\n";
+            }
 
             Message ack("ACK", msg.message_id);
             ack.set("STATE", Player::stateToString(existing_by_nick->getState()));
