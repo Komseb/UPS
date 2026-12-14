@@ -9,9 +9,11 @@ namespace ConnectFour.ViewModels
 {
     public class LobbyViewModel : ViewModelBase
     {
+        public const int MaxRoomNameLength = 32;
+
         private readonly MainViewModel _main;
-        private readonly DispatcherTimer _refreshTimer;
         private string _newRoomName = "New Room";
+        private bool _isBusy;
 
         public ObservableCollection<RoomInfo> Rooms { get; } = new();
 
@@ -28,24 +30,26 @@ namespace ConnectFour.ViewModels
             }
         }
 
+        public bool IsBusy
+        {
+            get => _isBusy;
+            private set
+            {
+                if (_isBusy != value)
+                {
+                    _isBusy = value;
+                    OnPropertyChanged();
+                    OnPropertyChanged(nameof(CanInteract));
+                }
+            }
+        }
+
+        public bool CanInteract => !IsBusy;
+
         public LobbyViewModel(MainViewModel main)
         {
             _main = main;
             _main.GameClient.LobbyUpdated += OnLobbyUpdated;
-
-            //auto refresh
-            _refreshTimer = new DispatcherTimer
-            {
-                Interval = TimeSpan.FromSeconds(3)
-            };
-            _refreshTimer.Tick += async (_, _) =>
-            {
-                if (_main.CurrentView == this)
-                {
-                    await RefreshRooms();
-                }
-            };
-            _refreshTimer.Start();
         }
 
         private void OnLobbyUpdated(IReadOnlyList<RoomInfo> rooms)
@@ -74,26 +78,70 @@ namespace ConnectFour.ViewModels
 
         public async Task CreateRoom()
         {
-            if (string.IsNullOrWhiteSpace(NewRoomName))
+            if (IsBusy)
             {
                 return;
             }
 
+            string roomName = (NewRoomName ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(roomName))
+            {
+                _main.IsErrorBanner = true;
+                _main.StatusBanner = "Název místnosti nesmí být prázdný.";
+                return;
+            }
+
+            if (roomName.Length > MaxRoomNameLength)
+            {
+                _main.IsErrorBanner = true;
+                _main.StatusBanner = $"Název místnosti může mít maximálně {MaxRoomNameLength} znaků.";
+                return;
+            }
+
+            if (ConnectionViewModel.ContainsForbiddenProtocolChars(roomName))
+            {
+                _main.IsErrorBanner = true;
+                _main.StatusBanner = "Název místnosti nesmí obsahovat znaky '|', ':', ',' ani řídicí znaky.";
+                return;
+            }
+
+            NewRoomName = roomName;
+            _main.DismissStatusBanner();
+            IsBusy = true;
+
             try
             {
-                await _main.GameClient.CreateRoomAsync(NewRoomName.Trim());
+                // Reset desky před odesláním požadavku, aby případný okamžitý GAME_START nebyl přepsán
                 _main.GameVm.ResetBoard();
-                _main.GameVm.StatusText = "Čekání na protihráče...";
-                _main.NavigateTo(_main.GameVm);
+                bool created = await _main.GameClient.CreateRoomAsync(roomName);
+                if (created)
+                {
+                    if (!_main.GameVm.IsInActiveGame)
+                    {
+                        _main.GameVm.StatusText = "Čekání na protihráče...";
+                    }
+                    _main.NavigateTo(_main.GameVm);
+                }
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error creating room: {ex.Message}");
+                _main.IsErrorBanner = true;
+                _main.StatusBanner = $"Nepodařilo se vytvořit místnost: {ex.Message}";
+            }
+            finally
+            {
+                IsBusy = false;
             }
         }
 
         public async Task JoinRoom(object? param)
         {
+            if (IsBusy)
+            {
+                return;
+            }
+
             int roomId = -1;
             if (param is int id)
             {
@@ -101,6 +149,12 @@ namespace ConnectFour.ViewModels
             }
             else if (param is RoomInfo info)
             {
+                if (!info.CanJoin)
+                {
+                    _main.IsErrorBanner = true;
+                    _main.StatusBanner = "Místnost je již plná.";
+                    return;
+                }
                 roomId = info.Id;
             }
             else if (param is string str && int.TryParse(str, out int parsedId))
@@ -110,19 +164,41 @@ namespace ConnectFour.ViewModels
 
             if (roomId <= 0)
             {
+                _main.IsErrorBanner = true;
+                _main.StatusBanner = "Neplatné ID místnosti.";
                 return;
             }
 
+            _main.DismissStatusBanner();
+            IsBusy = true;
+
             try
             {
-                await _main.GameClient.JoinRoomAsync(roomId);
+                // Reset desky před odesláním požadavku, aby případný okamžitý GAME_START nebyl přepsán
                 _main.GameVm.ResetBoard();
-                _main.GameVm.StatusText = "Připojování do místnosti...";
-                _main.NavigateTo(_main.GameVm);
+                bool joined = await _main.GameClient.JoinRoomAsync(roomId);
+                if (joined)
+                {
+                    if (!_main.GameVm.IsInActiveGame)
+                    {
+                        _main.GameVm.StatusText = "Připojeno do místnosti, čekání na zahájení hry...";
+                    }
+                    _main.NavigateTo(_main.GameVm);
+                }
+                else
+                {
+                    await RefreshRooms();
+                }
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Error joining room: {ex.Message}");
+                _main.IsErrorBanner = true;
+                _main.StatusBanner = $"Nepodařilo se vstoupit do místnosti: {ex.Message}";
+            }
+            finally
+            {
+                IsBusy = false;
             }
         }
 
@@ -138,6 +214,7 @@ namespace ConnectFour.ViewModels
             }
 
             Rooms.Clear();
+            _main.DismissStatusBanner();
             _main.NavigateTo(_main.ConnectionVm);
         }
     }

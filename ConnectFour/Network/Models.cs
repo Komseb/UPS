@@ -1,6 +1,9 @@
 ﻿namespace ConnectFour.Network;
 
-public record RoomInfo(int Id, string Name, int CurrentPlayers, int MaxPlayers);
+public record RoomInfo(int Id, string Name, int CurrentPlayers, int MaxPlayers)
+{
+    public bool CanJoin => CurrentPlayers < MaxPlayers;
+}
 
 public record GameStartInfo(string OpponentNickname, string StartingPlayerNickname);
 

@@ -245,6 +245,39 @@ namespace ConnectFour.Network
             }
         }
 
+        private async Task<bool> SendRequestWithAckAsync(string command, Dictionary<string, string>? parameters = null, int timeoutMs = 3000)
+        {
+            if (!_isConnected || _udpClient == null)
+            {
+                return false;
+            }
+
+            var msgId = GetNextMessageId();
+            var tcs = new TaskCompletionSource<ProtocolMessage?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pendingAcks[msgId] = tcs;
+
+            try
+            {
+                await SendMessageAsync(new ProtocolMessage(command, msgId, parameters));
+
+                var completedTask = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs));
+                if (completedTask == tcs.Task)
+                {
+                    return await tcs.Task != null;
+                }
+
+                if (!_isReconnecting && _isConnected)
+                {
+                    ConnectionErrorOccurred?.Invoke($"Server nepotvrdil požadavek {command} (vypršel časový limit).");
+                }
+                return false;
+            }
+            finally
+            {
+                _pendingAcks.TryRemove(msgId, out _);
+            }
+        }
+
         public async Task RequestRoomAsync()
         {
             var msgId = GetNextMessageId();
@@ -256,18 +289,28 @@ namespace ConnectFour.Network
             await SendMessageAsync(new ProtocolMessage("GET_ROOMS", msgId));
         }
 
-        public async Task CreateRoomAsync(string roomName)
+        public async Task<bool> CreateRoomAsync(string roomName)
         {
             _hasPendingRoomRequest = true;
             var parameters = new Dictionary<string, string> { { "ROOM", roomName } };
-            await SendMessageAsync(new ProtocolMessage("CREATE_ROOM", GetNextMessageId(), parameters));
+            bool accepted = await SendRequestWithAckAsync("CREATE_ROOM", parameters);
+            if (!accepted)
+            {
+                _hasPendingRoomRequest = false;
+            }
+            return accepted;
         }
 
-        public async Task JoinRoomAsync(int roomId)
+        public async Task<bool> JoinRoomAsync(int roomId)
         {
             _hasPendingRoomRequest = true;
             var parameters = new Dictionary<string, string> { { "ROOMID", roomId.ToString() } };
-            await SendMessageAsync(new ProtocolMessage("JOIN_ROOM", GetNextMessageId(), parameters));
+            bool accepted = await SendRequestWithAckAsync("JOIN_ROOM", parameters);
+            if (!accepted)
+            {
+                _hasPendingRoomRequest = false;
+            }
+            return accepted;
         }
 
         public async Task LeaveRoomAsync()
@@ -281,10 +324,10 @@ namespace ConnectFour.Network
             await SendMessageAsync(new ProtocolMessage("LEAVE_ROOM", GetNextMessageId()));
         }
 
-        public async Task DropTokenAsync(int columnIndex)
+        public async Task<bool> DropTokenAsync(int columnIndex)
         {
             var parameters = new Dictionary<string, string> { { "COLUMN", columnIndex.ToString() } };
-            await SendMessageAsync(new ProtocolMessage("DROP", GetNextMessageId(), parameters));
+            return await SendRequestWithAckAsync("DROP", parameters);
         }
 
         private int GetNextMessageId()

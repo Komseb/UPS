@@ -20,19 +20,19 @@
         <!-- Horní lišta: Tlačítka pro vhození do sloupců (0 až 6) -->
         <UniformGrid Grid.Row="1" Columns="7" Margin="0,0,0,8" HorizontalAlignment="Center" Width="560">
             <Button Content="↓ 1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
-                    Command="{Binding DropToken}" CommandParameter="0" IsEnabled="{Binding CanDrop}"/>
+                    Command="{Binding DropToken}" CommandParameter="0" IsEnabled="{Binding CanDropCol0}"/>
             <Button Content="↓ 2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
-                    Command="{Binding DropToken}" CommandParameter="1" IsEnabled="{Binding CanDrop}"/>
+                    Command="{Binding DropToken}" CommandParameter="1" IsEnabled="{Binding CanDropCol1}"/>
             <Button Content="↓ 3" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
-                    Command="{Binding DropToken}" CommandParameter="2" IsEnabled="{Binding CanDrop}"/>
+                    Command="{Binding DropToken}" CommandParameter="2" IsEnabled="{Binding CanDropCol2}"/>
             <Button Content="↓ 4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
-                    Command="{Binding DropToken}" CommandParameter="3" IsEnabled="{Binding CanDrop}"/>
+                    Command="{Binding DropToken}" CommandParameter="3" IsEnabled="{Binding CanDropCol3}"/>
             <Button Content="↓ 5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
-                    Command="{Binding DropToken}" CommandParameter="4" IsEnabled="{Binding CanDrop}"/>
+                    Command="{Binding DropToken}" CommandParameter="4" IsEnabled="{Binding CanDropCol4}"/>
             <Button Content="↓ 6" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
-                    Command="{Binding DropToken}" CommandParameter="5" IsEnabled="{Binding CanDrop}"/>
+                    Command="{Binding DropToken}" CommandParameter="5" IsEnabled="{Binding CanDropCol5}"/>
             <Button Content="↓ 7" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
-                    Command="{Binding DropToken}" CommandParameter="6" IsEnabled="{Binding CanDrop}"/>
+                    Command="{Binding DropToken}" CommandParameter="6" IsEnabled="{Binding CanDropCol6}"/>
         </UniformGrid>
         
         <!-- Hrací deska: Mřížka 7 sloupců x 6 řádků -->

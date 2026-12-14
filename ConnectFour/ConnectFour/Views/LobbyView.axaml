@@ -29,6 +29,7 @@
                             <TextBlock Text="{Binding Name}" FontWeight="Medium" Foreground="{DynamicResource AppPrimaryTextBrush}" VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="1" Text="{Binding CurrentPlayers, StringFormat='{}{0}/2'}" Foreground="{DynamicResource AppSecondaryTextBrush}" Margin="16,0" VerticalAlignment="Center"/>
                             <Button Grid.Column="2" Content="Vstoupit"
+                                    IsEnabled="{Binding CanJoin}"
                                     Command="{Binding $parent[UserControl].((vm:LobbyViewModel)DataContext).JoinRoom}"
                                     CommandParameter="{Binding}"/>
                         </Grid>
@@ -40,7 +41,7 @@
         <!-- Založení nové místnosti -->
         <Grid Grid.Row="2" ColumnDefinitions="*, Auto" Margin="0,16,0,0">
             <TextBox Text="{Binding NewRoomName}" PlaceholderText="Název nové místnosti..." Margin="0,0,12,0"/>
-            <Button Grid.Column="1" Content="Vytvořit místnost" Command="{Binding CreateRoom}" Background="#3574F0" Foreground="#FFFFFF"/>
+            <Button Grid.Column="1" Content="Vytvořit místnost" Command="{Binding CreateRoom}" IsEnabled="{Binding CanInteract}" Background="#3574F0" Foreground="#FFFFFF"/>
         </Grid>
     </Grid>
 </UserControl>

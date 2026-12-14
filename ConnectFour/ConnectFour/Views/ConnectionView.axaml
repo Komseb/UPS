@@ -36,6 +36,7 @@
                 
                 <Button Content="Připojit k serveru" 
                         Command="{Binding Connect}"
+                        IsEnabled="{Binding CanConnect}"
                         HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Center"
                         Padding="10"

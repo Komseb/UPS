@@ -8,11 +8,11 @@
         Task DisconnectAsync();
 
         Task RequestRoomAsync();
-        Task CreateRoomAsync(string roomName);
-        Task JoinRoomAsync(int roomId);
+        Task<bool> CreateRoomAsync(string roomName);
+        Task<bool> JoinRoomAsync(int roomId);
         Task LeaveRoomAsync();
 
-        Task DropTokenAsync(int columnIndex);
+        Task<bool> DropTokenAsync(int columnIndex);
 
         event Action<string>? ConnectionErrorOccurred;
         event Action<IReadOnlyList<RoomInfo>>? LobbyUpdated;

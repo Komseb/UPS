@@ -42,12 +42,15 @@ namespace ConnectFour.ViewModels
         private bool _isMyTurn = false;
         private bool _isMovePending = false;
         private bool _isGameOver = false;
+        private bool _isInActiveGame = false;
         private bool _isOpponentDisconnected = false;
         private bool _isServerReconnecting = false;
         private string _opponentNickname = string.Empty;
         private string _startingPlayerNickname = string.Empty;
 
         public ObservableCollection<CellViewModel> BoardCells { get; } = new();
+
+        public bool IsInActiveGame => _isInActiveGame;
 
         public string StatusText
         {
@@ -65,6 +68,26 @@ namespace ConnectFour.ViewModels
         public bool CanDrop =>
             _isMyTurn && !_isMovePending && !IsGameOver && !_isOpponentDisconnected && !_isServerReconnecting;
 
+        public bool CanDropCol0 => CanDrop && BoardCells.Count >= Columns && BoardCells[0].Value == 0;
+        public bool CanDropCol1 => CanDrop && BoardCells.Count >= Columns && BoardCells[1].Value == 0;
+        public bool CanDropCol2 => CanDrop && BoardCells.Count >= Columns && BoardCells[2].Value == 0;
+        public bool CanDropCol3 => CanDrop && BoardCells.Count >= Columns && BoardCells[3].Value == 0;
+        public bool CanDropCol4 => CanDrop && BoardCells.Count >= Columns && BoardCells[4].Value == 0;
+        public bool CanDropCol5 => CanDrop && BoardCells.Count >= Columns && BoardCells[5].Value == 0;
+        public bool CanDropCol6 => CanDrop && BoardCells.Count >= Columns && BoardCells[6].Value == 0;
+
+        private void NotifyDropAvailabilityChanged()
+        {
+            OnPropertyChanged(nameof(CanDrop));
+            OnPropertyChanged(nameof(CanDropCol0));
+            OnPropertyChanged(nameof(CanDropCol1));
+            OnPropertyChanged(nameof(CanDropCol2));
+            OnPropertyChanged(nameof(CanDropCol3));
+            OnPropertyChanged(nameof(CanDropCol4));
+            OnPropertyChanged(nameof(CanDropCol5));
+            OnPropertyChanged(nameof(CanDropCol6));
+        }
+
         public bool IsGameOver
         {
             get => _isGameOver;
@@ -75,7 +98,7 @@ namespace ConnectFour.ViewModels
                     _isGameOver = value;
                     OnPropertyChanged();
                     OnPropertyChanged(nameof(LeaveButtonText));
-                    OnPropertyChanged(nameof(CanDrop));
+                    NotifyDropAvailabilityChanged();
                 }
             }
         }
@@ -117,7 +140,7 @@ namespace ConnectFour.ViewModels
         {
             _isServerReconnecting = reconnecting;
             if (!reconnecting) _isMovePending = false;
-            OnPropertyChanged(nameof(CanDrop));
+            NotifyDropAvailabilityChanged();
         }
 
         public void ResetBoard()
@@ -129,11 +152,12 @@ namespace ConnectFour.ViewModels
 
             _isMyTurn = false;
             _isMovePending = false;
+            _isInActiveGame = false;
             _isOpponentDisconnected = false;
             IsGameOver = false;
             OpponentNickname = string.Empty;
             _startingPlayerNickname = string.Empty;
-            OnPropertyChanged(nameof(CanDrop));
+            NotifyDropAvailabilityChanged();
         }
 
         private void OnGameStarted(GameStartInfo info)
@@ -141,12 +165,13 @@ namespace ConnectFour.ViewModels
             Dispatcher.UIThread.Post(() =>
             {
                 ResetBoard();
+                _isInActiveGame = true;
                 OpponentNickname = info.OpponentNickname;
                 _startingPlayerNickname = info.StartingPlayerNickname;
 
                 string myNick = _main.ConnectionVm.Nickname;
                 _isMyTurn = (info.StartingPlayerNickname == myNick);
-                OnPropertyChanged(nameof(CanDrop));
+                NotifyDropAvailabilityChanged();
 
                 string myColor = _isMyTurn ? "Červená (X)" : "Žlutá (O)";
                 string opponentColor = _isMyTurn ? "Žlutá (O)" : "Červená (X)";
@@ -154,6 +179,8 @@ namespace ConnectFour.ViewModels
                 StatusText = _isMyTurn
                     ? $"Zápas zahájen proti {OpponentNickname} ({opponentColor}). Jste na tahu! ({myColor})"
                     : $"Zápas zahájen proti {OpponentNickname} ({opponentColor}). Na tahu je soupeř ({opponentColor})...";
+
+                _main.NavigateTo(this);
             });
         }
 
@@ -173,12 +200,13 @@ namespace ConnectFour.ViewModels
                 {
                     _isMyTurn = (info.NextTurnNickname == _main.ConnectionVm.Nickname);
                     _isMovePending = false;
-                    OnPropertyChanged(nameof(CanDrop));
 
                     StatusText = _isMyTurn
                         ? $"Váš tah! ({info.PlayerNickname} vhodil do sloupce {info.Column + 1})"
                         : $"Na tahu je {info.NextTurnNickname}...";
                 }
+
+                NotifyDropAvailabilityChanged();
             });
         }
 
@@ -188,6 +216,7 @@ namespace ConnectFour.ViewModels
             {
                 _isMyTurn = false;
                 _isMovePending = false;
+                _isInActiveGame = false;
                 _isOpponentDisconnected = false;
                 IsGameOver = true;
 
@@ -214,7 +243,7 @@ namespace ConnectFour.ViewModels
                 {
                     case PlayerStatus.ShortDrop:
                         _isOpponentDisconnected = true;
-                        OnPropertyChanged(nameof(CanDrop));
+                        NotifyDropAvailabilityChanged();
                         StatusText = $"Protihráč {info.PlayerNickname} je dočasně nedostupný (čekání 15 s)...";
                         break;
 
@@ -228,12 +257,13 @@ namespace ConnectFour.ViewModels
                                 ? $"Protihráč {info.PlayerNickname} se vrátil! Jste na tahu."
                                 : $"Protihráč {info.PlayerNickname} se vrátil. Na tahu je {info.CurrentTurnNickname}...";
                         }
-                        OnPropertyChanged(nameof(CanDrop));
+                        NotifyDropAvailabilityChanged();
                         break;
 
                     case PlayerStatus.LongDrop:
                         ResetBoard();
                         _main.NavigateTo(_main.LobbyVm);
+                        _main.IsErrorBanner = true;
                         _main.StatusBanner = $"Protihráč {info.PlayerNickname} byl dlouhodobě nedostupný. Hra ukončena.";
                         await _main.LobbyVm.RefreshRooms();
                         break;
@@ -255,6 +285,7 @@ namespace ConnectFour.ViewModels
 
                 if (info.State == "IN_GAME")
                 {
+                    _isInActiveGame = true;
                     OpponentNickname = info.OpponentNickname;
                     _startingPlayerNickname = info.StartingPlayerNickname;
 
@@ -269,7 +300,7 @@ namespace ConnectFour.ViewModels
 
                     _isMyTurn = (info.CurrentTurnNickname == _main.ConnectionVm.Nickname);
                     _isOpponentDisconnected = info.OpponentDisconnected;
-                    OnPropertyChanged(nameof(CanDrop));
+                    NotifyDropAvailabilityChanged();
 
                     StatusText = _isOpponentDisconnected
                         ? $"Hra obnovena. Protihráč {OpponentNickname} je dočasně nedostupný..."
@@ -304,18 +335,31 @@ namespace ConnectFour.ViewModels
                 return;
             }
 
+            if (BoardCells[column].Value != 0)
+            {
+                _main.IsErrorBanner = true;
+                _main.StatusBanner = $"Sloupec {column + 1} je již plný. Zvolte jiný sloupec.";
+                NotifyDropAvailabilityChanged();
+                return;
+            }
+
             // Dočasně vypneme CanDrop, aby se zamezilo vícenásobnému kliknutí před odpovědí serveru
             _isMovePending = true;
-            OnPropertyChanged(nameof(CanDrop));
+            NotifyDropAvailabilityChanged();
 
             try
             {
-                await _main.GameClient.DropTokenAsync(column);
+                bool accepted = await _main.GameClient.DropTokenAsync(column);
+                if (!accepted)
+                {
+                    _isMovePending = false;
+                    NotifyDropAvailabilityChanged();
+                }
             }
             catch (Exception ex)
             {
                 _isMovePending = false;
-                OnPropertyChanged(nameof(CanDrop));
+                NotifyDropAvailabilityChanged();
                 Console.WriteLine($"Error dropping token: {ex.Message}");
             }
         }

@@ -31,6 +31,15 @@ namespace {
         return out;
     }
 
+    bool containsForbiddenProtocolChars(const std::string& value) {
+        for (unsigned char c : value) {
+            if (c < 32 || c == 127 || c == '|' || c == ':' || c == ',') {
+                return true;
+            }
+        }
+        return false;
+    }
+
     std::string sanitizeForLog(const std::string& raw) {
         const size_t max_len = 80;
         std::string out;
@@ -313,11 +322,11 @@ void Server::handleConnect(const Message& msg, const struct sockaddr_in& client_
     }
 
     std::string nickname = msg.get("USER");
-    if (nickname.empty()) {
+    if (nickname.empty() || nickname.size() > 24 || containsForbiddenProtocolChars(nickname)) {
         if (existing != nullptr) {
-            recordClientError(existing, msg.message_id, "Nickname cannot be empty");
+            recordClientError(existing, msg.message_id, "Invalid nickname");
         } else {
-            sendError(msg.message_id, "Nickname cannot be empty", client_addr);
+            sendError(msg.message_id, "Invalid nickname (1-24 chars, no | : , characters)", client_addr);
         }
         return;
     }
@@ -380,8 +389,8 @@ void Server::handleConnect(const Message& msg, const struct sockaddr_in& client_
     sendMessage(ack, client_addr);
 }
 
-void Server::handleGetRooms(const Message& msg, Player* player) {
-    Message response("ROOMS_LIST", msg.message_id);
+Message Server::buildRoomsListMessage(int msg_id) const {
+    Message response("ROOMS_LIST", msg_id);
     response.set("COUNT", (int)rooms_.size());
 
     int idx = 0;
@@ -392,6 +401,21 @@ void Server::handleGetRooms(const Message& msg, Player* player) {
         response.set("ROOM_" + std::to_string(idx++), val.str());
     }
 
+    return response;
+}
+
+void Server::broadcastRoomsListToLobby() {
+    Message response = buildRoomsListMessage(-1);
+    for (const auto& pair : players_by_endpoint_) {
+        Player* p = pair.second;
+        if (p != nullptr && p->getState() == PlayerState::LOBBY) {
+            sendMessage(response, p);
+        }
+    }
+}
+
+void Server::handleGetRooms(const Message& msg, Player* player) {
+    Message response = buildRoomsListMessage(msg.message_id);
     sendMessage(response, player);
 }
 
@@ -407,7 +431,7 @@ void Server::handleCreateRoom(const Message& msg, Player* player) {
     }
 
     std::string room_name = msg.has("ROOM") ? msg.get("ROOM") : ("Room " + std::to_string(next_room_id_));
-    if (room_name.empty() || room_name.find(',') != std::string::npos || room_name.find('|') != std::string::npos) {
+    if (room_name.empty() || room_name.size() > 32 || containsForbiddenProtocolChars(room_name)) {
         recordClientError(player, msg.message_id, "Invalid room name");
         return;
     }
@@ -423,6 +447,8 @@ void Server::handleCreateRoom(const Message& msg, Player* player) {
     Message ack("ACK", msg.message_id);
     ack.set("ROOMID", room_id);
     sendMessage(ack, player);
+
+    broadcastRoomsListToLobby();
 }
 
 void Server::handleJoinRoom(const Message& msg, Player* player) {
@@ -485,6 +511,8 @@ void Server::handleJoinRoom(const Message& msg, Player* player) {
 
         std::cout << "[SERVER] Game started in room #" << room_id << " (" << p1->getNickname() << " vs " << p2->getNickname() << ")\n";
     }
+
+    broadcastRoomsListToLobby();
 }
 
 void Server::handleLeaveRoom(const Message& msg, Player* player) {
@@ -497,6 +525,7 @@ void Server::handleLeaveRoom(const Message& msg, Player* player) {
         return;
     }
 
+    bool room_closed = false;
     auto it = rooms_.find(room_id);
     if (it != rooms_.end()) {
         Room* room = it->second;
@@ -520,6 +549,7 @@ void Server::handleLeaveRoom(const Message& msg, Player* player) {
         // Místnost kompletně zrušíme
         delete room;
         rooms_.erase(it);
+        room_closed = true;
         std::cout << "[SERVER] Room #" << room_id << " closed because player '"
                   << player->getNickname() << "' left.\n";
     }
@@ -529,6 +559,10 @@ void Server::handleLeaveRoom(const Message& msg, Player* player) {
     player->setSymbol(Cell::EMPTY);
 
     sendAck(msg.message_id, player->getAddress());
+
+    if (room_closed) {
+        broadcastRoomsListToLobby();
+    }
 }
 
 void Server::handleDropToken(const Message& msg, Player* player) {
@@ -612,6 +646,7 @@ void Server::handleDropToken(const Message& msg, Player* player) {
         }
         delete room;
         rooms_.erase(it);
+        broadcastRoomsListToLobby();
 
     } else if (state == GameState::DRAW) {
 
@@ -642,6 +677,7 @@ void Server::handleDropToken(const Message& msg, Player* player) {
         }
         delete room;
         rooms_.erase(it);
+        broadcastRoomsListToLobby();
 
     } else {
 
@@ -816,6 +852,7 @@ void Server::disconnectPlayer(Player* player, const std::string& reason, bool is
     std::cout << "[SERVER] Disconnecting player '" << player->getNickname() 
               << "' (" << player->getEndpointString() << "): " << reason << "\n";
 
+    bool room_closed = false;
     if (player->getRoomId() != -1) {
         int room_id = player->getRoomId();
         auto it = rooms_.find(room_id);
@@ -843,6 +880,7 @@ void Server::disconnectPlayer(Player* player, const std::string& reason, bool is
 
             delete room;
             rooms_.erase(it);
+            room_closed = true;
             std::cout << "[SERVER] Room #" << room_id << " closed due to player disconnect.\n";
         }
     }
@@ -855,6 +893,10 @@ void Server::disconnectPlayer(Player* player, const std::string& reason, bool is
     players_by_endpoint_.erase(player->getEndpointString());
 
     delete player;
+
+    if (room_closed) {
+        broadcastRoomsListToLobby();
+    }
 }
 
 Player* Server::findPlayer(const struct sockaddr_in& addr) {

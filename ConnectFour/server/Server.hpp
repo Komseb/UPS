@@ -89,6 +89,8 @@ private:
     void sendGameSync(const Player* player);
     void sendOpponentStatus(const Player* target, const std::string& status,
                             const std::string& player_nick, const std::string& turn_nick = "");
+    Message buildRoomsListMessage(int msg_id = -1) const;
+    void broadcastRoomsListToLobby();
 
     bool recordClientError(Player* player, int msg_id, const std::string& error_text);
     void checkHeartbeats();
