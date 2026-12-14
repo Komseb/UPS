@@ -1,0 +1,34 @@
+﻿<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="ConnectFour.App"
+             xmlns:local="using:ConnectFour"
+             RequestedThemeVariant="Default">
+             <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
+
+    <Application.DataTemplates>
+        <local:ViewLocator />
+    </Application.DataTemplates>
+
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Default">
+                    <SolidColorBrush x:Key="AppPrimaryTextBrush" Color="#1A1D21" />
+                    <SolidColorBrush x:Key="AppSecondaryTextBrush" Color="#525866" />
+                    <SolidColorBrush x:Key="AppCardBackgroundBrush" Color="#F3F4F6" />
+                    <SolidColorBrush x:Key="AppCardBorderBrush" Color="#D8DCE3" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="AppPrimaryTextBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="AppSecondaryTextBrush" Color="#BBBBBB" />
+                    <SolidColorBrush x:Key="AppCardBackgroundBrush" Color="#2B2D30" />
+                    <SolidColorBrush x:Key="AppCardBorderBrush" Color="#3C3F44" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
+
+    <Application.Styles>
+        <FluentTheme />
+    </Application.Styles>
+</Application>

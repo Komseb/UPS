@@ -1,0 +1,55 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ConnectFour.ViewModels"
+             x:Class="ConnectFour.Views.GameView"
+             x:DataType="vm:GameViewModel">
+    
+    <Grid RowDefinitions="Auto, Auto, *, Auto" Margin="24">
+        <!-- Horní panel: Status a tlačítko opustit / návrat -->
+        <Grid Grid.Row="0" ColumnDefinitions="*, Auto" Margin="0,0,0,12">
+            <TextBlock Text="{Binding StatusText}"
+                       FontSize="18"
+                       FontWeight="SemiBold"
+                       Foreground="{DynamicResource AppPrimaryTextBrush}"
+                       TextWrapping="Wrap"
+                       Margin="0,0,12,0"
+                       VerticalAlignment="Center"/>
+            <Button Grid.Column="1" Content="{Binding LeaveButtonText}" Command="{Binding LeaveGame}" Background="#4E5157" Foreground="#FFFFFF"/>
+        </Grid>
+
+        <!-- Horní lišta: Tlačítka pro vhození do sloupců (0 až 6) -->
+        <UniformGrid Grid.Row="1" Columns="7" Margin="0,0,0,8" HorizontalAlignment="Center" Width="560">
+            <Button Content="↓ 1" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
+                    Command="{Binding DropToken}" CommandParameter="0" IsEnabled="{Binding CanDrop}"/>
+            <Button Content="↓ 2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
+                    Command="{Binding DropToken}" CommandParameter="1" IsEnabled="{Binding CanDrop}"/>
+            <Button Content="↓ 3" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
+                    Command="{Binding DropToken}" CommandParameter="2" IsEnabled="{Binding CanDrop}"/>
+            <Button Content="↓ 4" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
+                    Command="{Binding DropToken}" CommandParameter="3" IsEnabled="{Binding CanDrop}"/>
+            <Button Content="↓ 5" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
+                    Command="{Binding DropToken}" CommandParameter="4" IsEnabled="{Binding CanDrop}"/>
+            <Button Content="↓ 6" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
+                    Command="{Binding DropToken}" CommandParameter="5" IsEnabled="{Binding CanDrop}"/>
+            <Button Content="↓ 7" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="4"
+                    Command="{Binding DropToken}" CommandParameter="6" IsEnabled="{Binding CanDrop}"/>
+        </UniformGrid>
+        
+        <!-- Hrací deska: Mřížka 7 sloupců x 6 řádků -->
+        <Border Grid.Row="2" Background="#1B4F72" CornerRadius="12" Padding="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+            <ItemsControl ItemsSource="{Binding BoardCells}" Width="560" Height="480">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <UniformGrid Rows="6" Columns="7"/>
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:CellViewModel">
+                        <!-- Kruh reprezentující pole v desce s dynamickou barvou -->
+                        <Border Margin="6" CornerRadius="100" Background="{Binding Brush}"/>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </Border>
+    </Grid>
+</UserControl>

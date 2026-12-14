@@ -1,0 +1,683 @@
+#include "Server.hpp"
+#include <iostream>
+#include <sstream>
+#include <cstring>
+#include <unistd.h>
+#include <arpa/inet.h>
+#include <sys/socket.h>
+#include <sys/select.h>
+#include <csignal>
+#include <vector>
+
+namespace {
+    //global pro interrupt signaly pro korektni ukonceni serveru
+    volatile sig_atomic_t g_running = 1;
+
+    void handleSignal(int sig) {
+        (void)sig;
+        g_running = 0;
+    }
+}
+
+Server::Server(const std::string& ip, int port, int max_rooms, int max_players, int worker_threads)
+    : ip_address_(ip),
+      port_(port),
+      max_rooms_(max_rooms),
+      max_players_(max_players),
+      worker_count_(worker_threads > 0 ? worker_threads : DEFAULT_WORKER_THREADS),
+      server_socket_(-1),
+      running_(false),
+      next_room_id_(1) {
+}
+
+Server::~Server() {
+    stop();
+
+    std::lock_guard<std::mutex> lock(state_mutex_);
+
+    //uvolneni mistnosti
+    for (auto& pair : rooms_) {
+        delete pair.second;
+    }
+    rooms_.clear();
+
+    //uvolneni hracu
+    for (auto& pair : players_by_endpoint_) {
+        delete pair.second;
+    }
+    players_by_endpoint_.clear();
+    players_by_nick_.clear();
+
+    if (server_socket_ >= 0) {
+        close(server_socket_);
+        server_socket_ = -1;
+    }
+}
+
+void Server::stop() {
+    running_ = false;
+    g_running = 0;
+
+    // Probudime vsechna spici pracovni vlakna, aby se mohla ukoncit
+    queue_cv_.notify_all();
+
+    for (auto& worker : workers_) {
+        if (worker.joinable()) {
+            worker.join();
+        }
+    }
+    workers_.clear();
+}
+
+bool Server::start() {
+    //vytvoreni socketu UDP
+    server_socket_ = socket(AF_INET, SOCK_DGRAM, 0);
+    if (server_socket_ < 0) {
+        std::cerr << "[SERVER ERROR] Cannot create UDP socket: " << strerror(errno) << "\n";
+        return false;
+    }
+
+    //povoleni znovupouziti adresy
+    int opt = 1;
+    setsockopt(server_socket_, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    struct sockaddr_in server_addr;
+    std::memset(&server_addr, 0, sizeof(server_addr));
+    server_addr.sin_family = AF_INET;
+    server_addr.sin_port = htons(port_);
+
+    if (inet_pton(AF_INET, ip_address_.c_str(), &server_addr.sin_addr) <= 0) {
+        std::cerr << "[SERVER ERROR] Invalid IP address: " << ip_address_ << "\n";
+        close(server_socket_);
+        server_socket_ = -1;
+        return false;
+    }
+
+    //bind socket na adresu
+    if (bind(server_socket_, (struct sockaddr*)&server_addr, sizeof(server_addr)) < 0) {
+        std::cerr << "[SERVER ERROR] Cannot bind socket to " << ip_address_ << ":" << port_ 
+                  << " - " << strerror(errno) << "\n";
+        close(server_socket_);
+        server_socket_ = -1;
+        return false;
+    }
+
+    //obsluha signalu
+    std::signal(SIGINT, handleSignal);
+    std::signal(SIGTERM, handleSignal);
+
+    running_ = true;
+    g_running = 1;
+
+    // Spusteni pracovnich vlaken (Thread Pool)
+    for (int i = 0; i < worker_count_; ++i) {
+        workers_.emplace_back(&Server::workerLoop, this, i + 1);
+    }
+
+    std::cout << "========================================================\n";
+    std::cout << "  Connect Four Server running on UDP " << ip_address_ << ":" << port_ << "\n";
+    std::cout << "  Max rooms: " << max_rooms_ << " | Max players: " << max_players_  << " | Worker threads: " << worker_count_ << "\n";
+    std::cout << "  Heartbeat timeout: " << HEARTBEAT_TIMEOUT_SEC << " s | Max errors: " << MAX_CLIENT_ERRORS << "\n";
+    std::cout << "========================================================\n";
+
+    run();
+    stop();
+    return true;
+}
+
+void Server::run() {
+    char buffer[2048];
+
+    while (running_ && g_running) {
+        fd_set read_fds;
+        FD_ZERO(&read_fds);
+        FD_SET(server_socket_, &read_fds);
+
+        //timeout 1s pro select, aby se pravidelne kontroloval heartbeat
+        struct timeval tv;
+        tv.tv_sec = 1;
+        tv.tv_usec = 0;
+
+        int activity = select(server_socket_ + 1, &read_fds, NULL, NULL, &tv);
+
+        if (activity < 0) {
+            if (errno == EINTR) {
+                //preruseno signalem
+                continue;
+            }
+            std::cerr << "[SERVER ERROR] select() error: " << strerror(errno) << "\n";
+            break;
+        }
+
+        // Pokud jsou na socketu nová příchozí data, I/O vlákno je vloží do fronty (Producer)
+        if (activity > 0 && FD_ISSET(server_socket_, &read_fds)) {
+            struct sockaddr_in client_addr;
+            socklen_t client_len = sizeof(client_addr);
+            std::memset(&client_addr, 0, sizeof(client_addr));
+
+            ssize_t received = recvfrom(server_socket_, buffer, sizeof(buffer) - 1, 0, (struct sockaddr*)&client_addr, &client_len);
+
+            if (received > 0) {
+                buffer[received] = '\0';
+                IncomingPacket packet;
+                packet.raw_data.assign(buffer, received);
+                packet.client_addr = client_addr;
+
+                {
+                    std::lock_guard<std::mutex> lock(queue_mutex_);
+                    packet_queue_.push(std::move(packet));
+                }
+                queue_cv_.notify_one();
+            }
+        }
+
+        checkHeartbeats();
+    }
+
+    std::cout << "\n[SERVER] Shutting down server gracefully...\n";
+}
+
+void Server::workerLoop(int worker_id) {
+    while (true) {
+        IncomingPacket packet;
+        {
+            std::unique_lock<std::mutex> lock(queue_mutex_);
+            queue_cv_.wait(lock, [this]() {
+                return !packet_queue_.empty() || !running_ || !g_running;
+            });
+
+            if ((!running_ || !g_running) && packet_queue_.empty()) {
+                return;
+            }
+
+            packet = std::move(packet_queue_.front());
+            packet_queue_.pop();
+        }
+
+        handleIncomingData(packet.raw_data, packet.client_addr, worker_id);
+    }
+}
+
+void Server::handleIncomingData(const std::string& raw, const struct sockaddr_in& client_addr, int worker_id) {
+    std::string endpoint = Player::endpointToString(client_addr);
+
+    //parsování probíhá paralelně mimo zámek stavu serveru
+    Message msg;
+    std::string error_reason;
+    if (!Message::parse(raw, msg, error_reason)) {
+        std::lock_guard<std::mutex> lock(state_mutex_);
+        std::cerr << "[WORKER #" << worker_id << "][WARN " << endpoint << "] Malformed message: " << error_reason 
+                  << " | Raw: " << raw;
+
+        Player* p = findPlayer(client_addr);
+        if (p != nullptr) {
+            p->incrementErrorCount();
+            if (p->getErrorCount() >= MAX_CLIENT_ERRORS) {
+                disconnectPlayer(p, "Exceeded maximum allowed protocol errors");
+                return;
+            }
+        }
+
+        sendError(-1, "Malformed message: " + error_reason, client_addr);
+        return;
+    }
+
+    // Zámek stavu pro bezpečnou práci s hráči a místnostmi
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    std::cout << "[WORKER #" << worker_id << "][RECV " << endpoint << "] " << msg.command << " (id: " << msg.message_id << ")\n";
+
+    processMessage(msg, client_addr);
+}
+
+void Server::processMessage(const Message& msg, const struct sockaddr_in& client_addr) {
+    //connect i pro neprihlaseneho usera
+    if (msg.command == "CONNECT") {
+        handleConnect(msg, client_addr);
+        return;
+    }
+
+    //vyzaduje prihlaseneho uzivatele
+    Player* player = findPlayer(client_addr);
+    if (player == nullptr) {
+        sendError(msg.message_id, "Not connected. Send CONNECT first.", client_addr);
+        return;
+    }
+
+    player->updateActivity();
+
+    if (msg.command == "PING") {
+        handlePing(msg, player);
+    } else if (msg.command == "GET_ROOMS") {
+        handleGetRooms(msg, player);
+    } else if (msg.command == "CREATE_ROOM") {
+        handleCreateRoom(msg, player);
+    } else if (msg.command == "JOIN_ROOM") {
+        handleJoinRoom(msg, player);
+    } else if (msg.command == "LEAVE_ROOM") {
+        handleLeaveRoom(msg, player);
+    } else if (msg.command == "DROP") {
+        handleDropToken(msg, player);
+    } else if (msg.command == "DISCONNECT") {
+        sendAck(msg.message_id, client_addr);
+        disconnectPlayer(player, "Client requested disconnect");
+    } else {
+        player->incrementErrorCount();
+        sendError(msg.message_id, "Unknown command: " + msg.command, client_addr);
+    }
+}
+
+void Server::handleConnect(const Message& msg, const struct sockaddr_in& client_addr) {
+    if (!msg.has("USER")) {
+        sendError(msg.message_id, "Missing USER parameter", client_addr);
+        return;
+    }
+
+    std::string nickname = msg.get("USER");
+    if (nickname.empty()) {
+        sendError(msg.message_id, "Nickname cannot be empty", client_addr);
+        return;
+    }
+
+    std::string endpoint = Player::endpointToString(client_addr);
+    Player* existing = findPlayer(client_addr);
+
+    if (existing != nullptr) {
+        if (existing->getNickname() == nickname) {
+            existing->updateActivity();
+            sendAck(msg.message_id, client_addr);
+            return;
+        } else {
+            sendError(msg.message_id, "Endpoint already registered with different nickname", client_addr);
+            return;
+        }
+    }
+
+    //kontrola, zda nickname neni jiz pouzit
+    if (players_by_nick_.find(nickname) != players_by_nick_.end()) {
+        sendError(msg.message_id, "Nickname '" + nickname + "' is already in use", client_addr);
+        return;
+    }
+
+    //kontrola, zda neni prekrocen limit hracu
+    if ((int)players_by_endpoint_.size() >= max_players_) {
+        sendError(msg.message_id, "Server is full (max players reached)", client_addr);
+        return;
+    }
+
+    //vyt5voreni noveho hrace
+    Player* new_player = new Player(nickname, client_addr);
+    players_by_endpoint_[endpoint] = new_player;
+    players_by_nick_[nickname] = new_player;
+
+    std::cout << "[SERVER] Player connected: '" << nickname << "' from " << endpoint << "\n";
+    sendAck(msg.message_id, client_addr);
+}
+
+void Server::handleGetRooms(const Message& msg, Player* player) {
+    Message response("ROOMS_LIST", msg.message_id);
+    response.set("COUNT", (int)rooms_.size());
+
+    int idx = 0;
+    for (const auto& pair : rooms_) {
+        const Room* room = pair.second;
+        std::ostringstream val;
+        val << room->getId() << "," << room->getName() << "," << room->getPlayerCount() << "," << Room::MAX_PLAYERS;
+        response.set("ROOM_" + std::to_string(idx++), val.str());
+    }
+
+    sendMessage(response, player);
+}
+
+void Server::handleCreateRoom(const Message& msg, Player* player) {
+    if (player->getState() != PlayerState::LOBBY) {
+        player->incrementErrorCount();
+        sendError(msg.message_id, "Cannot create room: not in lobby", player->getAddress());
+        return;
+    }
+
+    if ((int)rooms_.size() >= max_rooms_) {
+        sendError(msg.message_id, "Cannot create room: max rooms limit reached", player->getAddress());
+        return;
+    }
+
+    std::string room_name = msg.get("ROOM", "Room " + std::to_string(next_room_id_));
+    int room_id = next_room_id_++;
+
+    Room* room = new Room(room_id, room_name, player);
+    rooms_[room_id] = room;
+
+    std::cout << "[SERVER] Room #" << room_id << " ('" << room_name << "') created by '" 
+              << player->getNickname() << "'\n";
+
+    Message ack("ACK", msg.message_id);
+    ack.set("ROOMID", room_id);
+    sendMessage(ack, player);
+}
+
+void Server::handleJoinRoom(const Message& msg, Player* player) {
+    if (player->getState() != PlayerState::LOBBY) {
+        player->incrementErrorCount();
+        sendError(msg.message_id, "Cannot join room: not in lobby", player->getAddress());
+        return;
+    }
+
+    if (!msg.has("ROOMID")) {
+        player->incrementErrorCount();
+        sendError(msg.message_id, "Missing ROOMID parameter", player->getAddress());
+        return;
+    }
+
+    int room_id = msg.getInt("ROOMID", -1);
+    auto it = rooms_.find(room_id);
+    if (it == rooms_.end()) {
+        sendError(msg.message_id, "Room #" + std::to_string(room_id) + " not found", player->getAddress());
+        return;
+    }
+
+    Room* room = it->second;
+    if (room->isFull()) {
+        sendError(msg.message_id, "Room #" + std::to_string(room_id) + " is already full", player->getAddress());
+        return;
+    }
+
+    if (!room->addPlayer(player)) {
+        sendError(msg.message_id, "Failed to join room", player->getAddress());
+        return;
+    }
+
+    Message ack("ACK", msg.message_id);
+    ack.set("ROOMID", room_id);
+    sendMessage(ack, player);
+
+    std::cout << "[SERVER] Player '" << player->getNickname() << "' joined room #" << room_id << "\n";
+
+    //pokud jsou v roomce 2 hrraci -> start
+    if (room->isFull()) {
+        room->startGame();
+        Player* p1 = room->getPlayer1();
+        Player* p2 = room->getPlayer2();
+
+        // oznameni pro hrace 1
+        Message start1("GAME_START");
+        start1.set("OPPONENT", p2->getNickname());
+        start1.set("TURN", p1->getNickname()); // Hráč 1 začíná
+        sendMessage(start1, p1);
+
+        //pro hrace 2
+        Message start2("GAME_START");
+        start2.set("OPPONENT", p1->getNickname());
+        start2.set("TURN", p1->getNickname());
+        sendMessage(start2, p2);
+
+        std::cout << "[SERVER] Game started in room #" << room_id << " (" << p1->getNickname() << " vs " << p2->getNickname() << ")\n";
+    }
+}
+
+void Server::handleLeaveRoom(const Message& msg, Player* player) {
+    int room_id = player->getRoomId();
+    if (room_id == -1) {
+        // Hráč již v místnosti není (např. místnost byla uzavřena po skončení hry)
+        player->setState(PlayerState::LOBBY);
+        player->setSymbol(Cell::EMPTY);
+        sendAck(msg.message_id, player->getAddress());
+        return;
+    }
+
+    auto it = rooms_.find(room_id);
+    if (it != rooms_.end()) {
+        Room* room = it->second;
+        Player* opponent = room->getOpponent(player);
+
+        // Pokud v místnosti byl protihráč, ukončíme hru v jeho prospěch a vrátíme ho do lobby
+        if (opponent != nullptr) {
+            opponent->setRoomId(-1);
+            opponent->setState(PlayerState::LOBBY);
+            opponent->setSymbol(Cell::EMPTY);
+
+            Message go("GAME_OVER");
+            go.set("WINNER", opponent->getNickname());
+            go.set("DRAW", "0");
+            sendMessage(go, opponent);
+        }
+
+        // Místnost kompletně zrušíme
+        delete room;
+        rooms_.erase(it);
+        std::cout << "[SERVER] Room #" << room_id << " closed because player '"
+                  << player->getNickname() << "' left.\n";
+    }
+
+    player->setRoomId(-1);
+    player->setState(PlayerState::LOBBY);
+    player->setSymbol(Cell::EMPTY);
+
+    sendAck(msg.message_id, player->getAddress());
+}
+
+void Server::handleDropToken(const Message& msg, Player* player) {
+    if (player->getState() != PlayerState::IN_GAME) {
+        player->incrementErrorCount();
+        sendError(msg.message_id, "Cannot drop token: not in an active game", player->getAddress());
+        return;
+    }
+
+    int room_id = player->getRoomId();
+    auto it = rooms_.find(room_id);
+    if (it == rooms_.end()) {
+        sendError(msg.message_id, "Room not found", player->getAddress());
+        return;
+    }
+
+    Room* room = it->second;
+
+    if (room->getCurrentPlayer() != player) {
+        player->incrementErrorCount();
+        sendError(msg.message_id, "Not your turn", player->getAddress());
+        return;
+    }
+
+    if (!msg.has("COLUMN")) {
+        player->incrementErrorCount();
+        sendError(msg.message_id, "Missing COLUMN parameter", player->getAddress());
+        return;
+    }
+
+    int col = msg.getInt("COLUMN", -1);
+    if (!room->getGame().isValidMove(col)) {
+        player->incrementErrorCount();
+        sendError(msg.message_id, "Invalid column or column is full", player->getAddress());
+        return;
+    }
+
+    int row = room->getGame().dropToken(col, player->getSymbol());
+    if (row < 0) {
+        player->incrementErrorCount();
+        sendError(msg.message_id, "Engine rejected the move", player->getAddress());
+        return;
+    }
+
+    sendAck(msg.message_id, player->getAddress());
+
+    Player* opponent = room->getOpponent(player);
+    GameState state = room->getGame().getState();
+
+    if (state == GameState::WON_PLAYER_1 || state == GameState::WON_PLAYER_2) {
+
+        Message update("BOARD_UPDATE");
+        update.set("COL", col);
+        update.set("ROW", row);
+        update.set("PLAYER", player->getNickname());
+        update.set("NEXT_TURN", "");
+        sendMessage(update, player);
+        if (opponent != nullptr) sendMessage(update, opponent);
+
+        Message go("GAME_OVER");
+        go.set("WINNER", player->getNickname());
+        go.set("DRAW", "0");
+        sendMessage(go, player);
+        if (opponent != nullptr) sendMessage(go, opponent);
+
+        std::cout << "[SERVER] Game in room #" << room_id << " finished. Winner: " 
+                  << player->getNickname() << ". Closing room.\n";
+
+        // Vrátíme oba hráče do stavu LOBBY a smažeme dohranou místnost
+        player->setRoomId(-1);
+        player->setState(PlayerState::LOBBY);
+        player->setSymbol(Cell::EMPTY);
+        if (opponent != nullptr) {
+            opponent->setRoomId(-1);
+            opponent->setState(PlayerState::LOBBY);
+            opponent->setSymbol(Cell::EMPTY);
+        }
+        delete room;
+        rooms_.erase(it);
+
+    } else if (state == GameState::DRAW) {
+
+        Message update("BOARD_UPDATE");
+        update.set("COL", col);
+        update.set("ROW", row);
+        update.set("PLAYER", player->getNickname());
+        update.set("NEXT_TURN", "");
+        sendMessage(update, player);
+        if (opponent != nullptr) sendMessage(update, opponent);
+
+        Message go("GAME_OVER");
+        go.set("WINNER", "");
+        go.set("DRAW", "1");
+        sendMessage(go, player);
+        if (opponent != nullptr) sendMessage(go, opponent);
+
+        std::cout << "[SERVER] Game in room #" << room_id << " ended in a DRAW. Closing room.\n";
+
+        // Vrátíme oba hráče do stavu LOBBY a smažeme dohranou místnost
+        player->setRoomId(-1);
+        player->setState(PlayerState::LOBBY);
+        player->setSymbol(Cell::EMPTY);
+        if (opponent != nullptr) {
+            opponent->setRoomId(-1);
+            opponent->setState(PlayerState::LOBBY);
+            opponent->setSymbol(Cell::EMPTY);
+        }
+        delete room;
+        rooms_.erase(it);
+
+    } else {
+
+        room->switchTurn();
+        Player* next_player = room->getCurrentPlayer();
+        std::string next_turn_nick = (next_player != nullptr) ? next_player->getNickname() : "";
+
+        Message update("BOARD_UPDATE");
+        update.set("COL", col);
+        update.set("ROW", row);
+        update.set("PLAYER", player->getNickname());
+        update.set("NEXT_TURN", next_turn_nick);
+
+        sendMessage(update, player);
+        if (opponent != nullptr) sendMessage(update, opponent);
+    }
+}
+
+void Server::handlePing(const Message& msg, Player* player) {
+    sendAck(msg.message_id, player->getAddress());
+}
+
+void Server::sendMessage(const Message& msg, const struct sockaddr_in& addr) {
+    if (server_socket_ < 0) return;
+
+    std::string serialized = msg.serialize();
+    sendto(server_socket_, serialized.c_str(), serialized.length(), 0,
+           (const struct sockaddr*)&addr, sizeof(addr));
+}
+
+void Server::sendMessage(const Message& msg, const Player* player) {
+    if (player != nullptr) {
+        sendMessage(msg, player->getAddress());
+    }
+}
+
+void Server::sendAck(int msg_id, const struct sockaddr_in& addr) {
+    Message ack("ACK", msg_id);
+    sendMessage(ack, addr);
+}
+
+void Server::sendError(int msg_id, const std::string& error_text, const struct sockaddr_in& addr) {
+    Message err("ERROR", msg_id);
+    err.set("MSG", error_text);
+    sendMessage(err, addr);
+}
+
+void Server::checkHeartbeats() {
+    std::lock_guard<std::mutex> lock(state_mutex_);
+    std::vector<Player*> timed_out_players;
+
+    for (const auto& pair : players_by_endpoint_) {
+        Player* player = pair.second;
+        if (player->getSecondsSinceLastActivity() > HEARTBEAT_TIMEOUT_SEC) {
+            timed_out_players.push_back(player);
+        }
+    }
+
+    for (Player* player : timed_out_players) {
+        disconnectPlayer(player, "Heartbeat timeout (30 seconds of inactivity)");
+    }
+}
+
+void Server::disconnectPlayer(Player* player, const std::string& reason) {
+    if (player == nullptr) return;
+
+    std::cout << "[SERVER] Disconnecting player '" << player->getNickname() 
+              << "' (" << player->getEndpointString() << "): " << reason << "\n";
+
+    if (player->getRoomId() != -1) {
+        int room_id = player->getRoomId();
+        auto it = rooms_.find(room_id);
+        if (it != rooms_.end()) {
+            Room* room = it->second;
+            Player* opponent = room->getOpponent(player);
+
+            if (opponent != nullptr) {
+                opponent->setRoomId(-1);
+                opponent->setState(PlayerState::LOBBY);
+                opponent->setSymbol(Cell::EMPTY);
+
+                Message go("GAME_OVER");
+                go.set("WINNER", opponent->getNickname());
+                go.set("DRAW", "0");
+                sendMessage(go, opponent);
+            }
+
+            delete room;
+            rooms_.erase(it);
+            std::cout << "[SERVER] Room #" << room_id << " closed due to player disconnect.\n";
+        }
+    }
+
+    if (reason != "Client requested disconnect") {
+        sendError(-1, "Disconnected from server: " + reason, player->getAddress());
+    }
+
+    players_by_nick_.erase(player->getNickname());
+    players_by_endpoint_.erase(player->getEndpointString());
+
+    delete player;
+}
+
+Player* Server::findPlayer(const struct sockaddr_in& addr) {
+    std::string endpoint = Player::endpointToString(addr);
+    auto it = players_by_endpoint_.find(endpoint);
+    if (it != players_by_endpoint_.end()) {
+        return it->second;
+    }
+    return nullptr;
+}
+
+void Server::cleanupRoomIfEmpty(int room_id) {
+    auto it = rooms_.find(room_id);
+    if (it != rooms_.end() && it->second->isEmpty()) {
+        std::cout << "[SERVER] Room #" << room_id << " is now empty and was removed.\n";
+        delete it->second;
+        rooms_.erase(it);
+    }
+}

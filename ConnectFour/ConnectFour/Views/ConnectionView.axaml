@@ -1,0 +1,48 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ConnectFour.ViewModels"
+             x:Class="ConnectFour.Views.ConnectionView"
+             x:DataType="vm:ConnectionViewModel">
+    
+    <Grid RowDefinitions="*, Auto, *" ColumnDefinitions="*, 350, *">
+        <Border Grid.Row="1" Grid.Column="1" 
+                Background="{DynamicResource AppCardBackgroundBrush}" 
+                BorderBrush="{DynamicResource AppCardBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="8" 
+                Padding="24"
+                BoxShadow="0 4 12 0 #30000000">
+            <StackPanel Spacing="16">
+                <TextBlock Text="Connect Four" 
+                           FontSize="24" 
+                           FontWeight="Bold" 
+                           HorizontalAlignment="Center"
+                           Foreground="{DynamicResource AppPrimaryTextBrush}"/>
+                
+                <StackPanel Spacing="6">
+                    <TextBlock Text="IP adresa serveru:" Foreground="{DynamicResource AppSecondaryTextBrush}"/>
+                    <TextBox Text="{Binding Host}"/>
+                </StackPanel>
+                
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Port:" Foreground="{DynamicResource AppSecondaryTextBrush}"/>
+                    <TextBox Text="{Binding Port}"/>
+                </StackPanel>
+                
+                <StackPanel Spacing="6">
+                    <TextBlock Text="Přezdívka:" Foreground="{DynamicResource AppSecondaryTextBrush}"/>
+                    <TextBox Text="{Binding Nickname}"/>
+                </StackPanel>
+                
+                <Button Content="Připojit k serveru" 
+                        Command="{Binding Connect}"
+                        HorizontalAlignment="Stretch"
+                        HorizontalContentAlignment="Center"
+                        Padding="10"
+                        Background="#3574F0"
+                        Foreground="#FFFFFF"
+                        FontWeight="SemiBold"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

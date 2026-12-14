@@ -1,0 +1,12 @@
+﻿<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:ConnectFour.ViewModels"
+        x:Class="ConnectFour.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Title="Connect Four"
+        Width="900" Height="700"
+        WindowStartupLocation="CenterScreen">
+
+    <!-- Zobrazení aktuálního ViewModelu pomocí ContentControl -->
+    <ContentControl Content="{Binding CurrentView}" />
+</Window>

@@ -1,0 +1,46 @@
+﻿<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:ConnectFour.ViewModels"
+             xmlns:net="using:ConnectFour.Network"
+             x:Class="ConnectFour.Views.LobbyView"
+             x:DataType="vm:LobbyViewModel">
+    
+    <Grid RowDefinitions="Auto, *, Auto" Margin="24">
+        <!-- Hlavička -->
+        <Grid Grid.Row="0" ColumnDefinitions="*, Auto" Margin="0,0,0,16">
+            <TextBlock Text="Herní lobby" FontSize="22" FontWeight="Bold" Foreground="{DynamicResource AppPrimaryTextBrush}" VerticalAlignment="Center"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                <Button Content="Obnovit" Command="{Binding RefreshRooms}"/>
+                <Button Content="Odpojit" Command="{Binding Disconnect}" Background="#E5484D" Foreground="#FFFFFF"/>
+            </StackPanel>
+        </Grid>
+        
+        <!-- Seznam místností -->
+        <Border Grid.Row="1"
+                Background="{DynamicResource AppCardBackgroundBrush}"
+                BorderBrush="{DynamicResource AppCardBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="8"
+                Padding="12">
+            <ListBox ItemsSource="{Binding Rooms}" Background="Transparent">
+                <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="net:RoomInfo">
+                        <Grid ColumnDefinitions="*, Auto, Auto">
+                            <TextBlock Text="{Binding Name}" FontWeight="Medium" Foreground="{DynamicResource AppPrimaryTextBrush}" VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="1" Text="{Binding CurrentPlayers, StringFormat='{}{0}/2'}" Foreground="{DynamicResource AppSecondaryTextBrush}" Margin="16,0" VerticalAlignment="Center"/>
+                            <Button Grid.Column="2" Content="Vstoupit"
+                                    Command="{Binding $parent[UserControl].((vm:LobbyViewModel)DataContext).JoinRoom}"
+                                    CommandParameter="{Binding}"/>
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Border>
+        
+        <!-- Založení nové místnosti -->
+        <Grid Grid.Row="2" ColumnDefinitions="*, Auto" Margin="0,16,0,0">
+            <TextBox Text="{Binding NewRoomName}" PlaceholderText="Název nové místnosti..." Margin="0,0,12,0"/>
+            <Button Grid.Column="1" Content="Vytvořit místnost" Command="{Binding CreateRoom}" Background="#3574F0" Foreground="#FFFFFF"/>
+        </Grid>
+    </Grid>
+</UserControl>
